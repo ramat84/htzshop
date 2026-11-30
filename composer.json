@@ -1,0 +1,17 @@
+{
+    "name": "ramat/htzshop",
+    "description": "Zone Shop",
+    "type": "project",
+    "autoload": {
+        "psr-4": {
+            "Ramat\\Htzshop\\": "src/"
+        }
+    },
+    "authors": [
+        {
+            "name": "Ram Mat",
+            "email": "ram.mat904@gmail.com"
+        }
+    ],
+    "require": {}
+}
