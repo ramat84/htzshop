@@ -129,7 +129,7 @@ class ImportTransactionTests(unittest.TestCase):
     def test_database_statement_failure_rolls_back_earlier_write(self) -> None:
         result = self.sql(
             f"START TRANSACTION;\n"
-            f"INSERT INTO htzshop.products VALUES ({TEST_ID}, 'new', 11, '', '');\n"
+            f"INSERT INTO htzshop.products (id, name, price, image, description) VALUES ({TEST_ID}, 'new', 11, '', '');\n"
             f"SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'synthetic failure';\n"
             f"COMMIT;\n",
             check=False,

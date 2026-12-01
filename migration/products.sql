@@ -10,3 +10,9 @@ CREATE TABLE IF NOT EXISTS htzshop.products (
     FULLTEXT KEY products_name_fulltext (name),
     FULLTEXT KEY products_description_fulltext (description)
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+ALTER TABLE htzshop.products
+    ADD COLUMN IF NOT EXISTS brand VARCHAR(255) NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS category VARCHAR(255) NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS subcategory VARCHAR(255) NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS attributes TEXT NOT NULL DEFAULT '';

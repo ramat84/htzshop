@@ -1,8 +1,15 @@
+#!/bin/sh
 set +x
 set -eu
 umask 077
 
-secret_path=${MARIADB_ROOT_PASSWORD_FILE:-}
+secret_path=/run/mysqld/htzshop-root-password
+if [ ! -f "$secret_path" ]; then
+    secret_path=${MARIADB_ROOT_PASSWORD_FILE:-/run/secrets/db_root_password}
+fi
+if [ ! -f "$secret_path" ]; then
+    secret_path=/var/lib/mysql/.htzshop-root-password
+fi
 if [ ! -f "$secret_path" ] || [ ! -r "$secret_path" ]; then
     printf '%s\n' 'HTZSHOP_IMPORT_SECRET_ERROR' >&2
     exit 1

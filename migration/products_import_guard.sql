@@ -9,7 +9,7 @@ IF NOT EXISTS (
     FROM information_schema.TABLES
     WHERE TABLE_SCHEMA = 'htzshop' AND TABLE_NAME = 'products'
         AND TABLE_TYPE = 'BASE TABLE' AND ENGINE = 'InnoDB'
-) OR 5 <> (
+) OR 9 <> (
     SELECT COUNT(*)
     FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = 'htzshop' AND TABLE_NAME = 'products'
@@ -25,13 +25,25 @@ IF NOT EXISTS (
                 AND CHARACTER_MAXIMUM_LENGTH = 255 AND CHARACTER_SET_NAME = 'utf8mb4'
                 AND IS_NULLABLE = 'NO' AND IS_GENERATED = 'NEVER')
             OR (COLUMN_NAME = 'description' AND DATA_TYPE = 'text'
+                AND IS_NULLABLE = 'NO'
                 AND CHARACTER_SET_NAME = 'utf8mb4' AND IS_GENERATED = 'NEVER')
+            OR (COLUMN_NAME IN ('brand', 'category', 'subcategory', 'attributes')
+                AND (
+                    (COLUMN_NAME <> 'attributes' AND DATA_TYPE = 'varchar'
+                        AND CHARACTER_MAXIMUM_LENGTH = 255)
+                    OR (COLUMN_NAME = 'attributes' AND DATA_TYPE = 'text')
+                )
+                AND CHARACTER_SET_NAME = 'utf8mb4' AND IS_NULLABLE = 'NO'
+                AND COLUMN_DEFAULT = "''" AND EXTRA = '' AND IS_GENERATED = 'NEVER')
         )
 ) OR EXISTS (
     SELECT 1
     FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = 'htzshop' AND TABLE_NAME = 'products'
-        AND COLUMN_NAME NOT IN ('id', 'name', 'price', 'image', 'description')
+        AND COLUMN_NAME NOT IN (
+            'id', 'name', 'price', 'image', 'description',
+            'brand', 'category', 'subcategory', 'attributes'
+        )
         AND (
             EXTRA LIKE '%on update%' OR IS_GENERATED <> 'NEVER'
             OR (IS_NULLABLE = 'NO' AND COLUMN_DEFAULT IS NULL)

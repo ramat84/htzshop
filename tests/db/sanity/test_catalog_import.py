@@ -50,13 +50,15 @@ class CatalogImportSanity(unittest.TestCase):
         self.assertFalse(db_service.get("ports"), "DB publishes host ports")
         self.assertNotEqual(db_service.get("network_mode"), "host", "DB uses host networking")
 
-    def test_supplied_catalog_initializes_schema_and_imports_all_fields(self):
+    def test_fresh_schema_is_empty_and_manual_import_stores_all_fields(self):
         output = self.run_command(["docker", "compose", "config", "--format", "json"])
         self.assertEqual(json.loads(output)["name"], self.project)
         self.assertEqual(self.sql("""
             SELECT COUNT(*) FROM information_schema.TABLES
             WHERE TABLE_SCHEMA = 'htzshop' AND TABLE_NAME = 'products';
-        """), ["0"], "Catalog sanity requires a disposable DB with no products table")
+        """), ["1"], "The schema must exist when the database is healthy")
+        catalog_count = self.sql("SELECT COUNT(*) FROM htzshop.products;")
+        self.assertEqual(catalog_count, ["0"], "A fresh catalog must wait for manual import")
         started = time.perf_counter()
         output = self.run_command([str(IMPORTER), str(CATALOG)])
         elapsed = time.perf_counter() - started
@@ -81,11 +83,15 @@ class CatalogImportSanity(unittest.TestCase):
             WHERE TABLE_SCHEMA = 'htzshop' AND TABLE_NAME = 'products'
             ORDER BY COLUMN_NAME;
         """), [
+            "attributes\ttext\tNO\t65535\tutf8mb4\t-\t-",
+            "brand\tvarchar\tNO\t255\tutf8mb4\t-\t-",
+            "category\tvarchar\tNO\t255\tutf8mb4\t-\t-",
             "description\ttext\tNO\t65535\tutf8mb4\t-\t-",
             "id\tint\tNO\t0\t-\t-\tauto_increment",
             "image\tvarchar\tNO\t255\tutf8mb4\t-\t-",
             "name\tvarchar\tNO\t255\tutf8mb4\t-\t-",
             "price\tmediumint\tNO\t0\t-\t-\t-",
+            "subcategory\tvarchar\tNO\t255\tutf8mb4\t-\t-",
         ])
         self.assertEqual(self.sql("""
             SELECT INDEX_NAME, INDEX_TYPE, COLUMN_NAME, NON_UNIQUE, SEQ_IN_INDEX
@@ -99,14 +105,16 @@ class CatalogImportSanity(unittest.TestCase):
         ])
 
         output = self.sql("""
-            SELECT id, price, HEX(name), HEX(image), HEX(description)
+            SELECT id, price, HEX(name), HEX(image), HEX(description), HEX(brand),
+                   HEX(category), HEX(subcategory), HEX(attributes)
             FROM htzshop.products ORDER BY id;
         """)
         actual_rows = [line.split("\t") for line in output]
         with CATALOG.open(encoding="utf-8-sig", errors="ignore", newline="") as source:
             expected_rows = sorted(
                 (int(re.sub(r"[^0-9]", "", row["id"])), int(row["price"]),
-                 row["name"], row["image_url"], row["description"])
+                 row["name"], row["image_url"], row["description"], row["brand"],
+                 row["category"], row["subcategory"], row["attributes"])
                 for row in csv.DictReader(source)
             )
         self.assertEqual(len(actual_rows), len(expected_rows))

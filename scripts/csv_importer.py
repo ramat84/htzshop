@@ -13,15 +13,8 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 SCHEMA_MARKER = b"HTZSHOP_IMPORT_SCHEMA_READY"
 GUARD_MARKER = b"HTZSHOP_IMPORT_SCHEMA_CHECKED"
 COMMIT_MARKER = b"HTZSHOP_IMPORT_COMMITTED"
-INSERT_SQL = (
-    "INSERT INTO htzshop.products (id, name, price, image, description) "
-    "VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE "
-)
-INSERT_ONLY_SQL = INSERT_SQL + "id = id"
-UPDATE_SQL = INSERT_SQL + (
-    "name = VALUES(name), price = VALUES(price), image = VALUES(image), "
-    "description = VALUES(description)"
-)
+REQUIRED_COLUMNS = ("id", "name", "price", "image", "description")
+METADATA_COLUMNS = ("brand", "category", "subcategory", "attributes")
 CONNECTION_ERROR_CODES = {"2002", "2003", "2006", "2013", "2055"}
 
 
@@ -49,6 +42,10 @@ class Product:
     price: int
     image: str
     description: str
+    brand: str | None = None
+    category: str | None = None
+    subcategory: str | None = None
+    attributes: str | None = None
 
 
 def parse_id(value: str, field: str) -> int:
@@ -81,13 +78,22 @@ def parse_product(values: dict[str, str], headers: CsvHeaders) -> Product:
     name: str = values[headers.name]
     image: str = values[headers.image_url]
     description: str = values[headers.description]
-    for field, value in ((headers.name, name), (headers.image_url, image)):
+    metadata: dict[str, str] = {
+        key: values[key] for key in METADATA_COLUMNS if key in values
+    }
+    varchar_fields: tuple[tuple[str, str], ...] = (
+        (headers.name, name), (headers.image_url, image),
+        *((key, metadata[key]) for key in METADATA_COLUMNS[:-1] if key in metadata),
+    )
+    for field, value in varchar_fields:
         if len(value) > 255:
             raise CsvInputError(f"field {field!r} exceeds 255 Unicode code points")
     if len(description.encode("utf-8")) > 65_535:
         raise CsvInputError(f"field {headers.description!r} exceeds 65535 UTF-8 bytes")
+    if len(metadata.get("attributes", "").encode("utf-8")) > 65_535:
+        raise CsvInputError("field 'attributes' exceeds 65535 UTF-8 bytes")
 
-    return Product(product_id, name, price, image, description)
+    return Product(product_id, name, price, image, description, **metadata)
 
 
 def read_products(csv_path: Path, headers: CsvHeaders) -> list[Product]:
@@ -139,7 +145,19 @@ def sql_text(value: str) -> str:
 def build_batch(
     schema: str, guard: str, products: Sequence[Product], *, update: bool
 ) -> bytes:
-    statement: str = UPDATE_SQL if update else INSERT_ONLY_SQL
+    columns: tuple[str, ...] = REQUIRED_COLUMNS
+    if products:
+        columns += tuple(
+            key for key in METADATA_COLUMNS if getattr(products[0], key) is not None
+        )
+    assignments: str = "id = id"
+    if update:
+        assignments = ", ".join(f"{key} = VALUES({key})" for key in columns[1:])
+    placeholders: str = ", ".join("?" for _ in columns)
+    statement: str = (
+        f"INSERT INTO htzshop.products ({', '.join(columns)}) "
+        f"VALUES ({placeholders}) ON DUPLICATE KEY UPDATE {assignments}"
+    )
     batch: list[str] = [
         schema,
         f"SELECT '{SCHEMA_MARKER.decode('ascii')}';",
@@ -148,11 +166,11 @@ def build_batch(
         f"PREPARE import_product FROM '{statement}';",
     ]
     for product in products:
-        batch.append(
-            f"EXECUTE import_product USING {product.id:d}, {sql_text(product.name)}, "
-            f"{product.price:d}, {sql_text(product.image)}, "
-            f"{sql_text(product.description)};"
-        )
+        values: list[str] = []
+        for key in columns:
+            value: int | str = getattr(product, key)
+            values.append(f"{value:d}" if isinstance(value, int) else sql_text(value))
+        batch.append(f"EXECUTE import_product USING {', '.join(values)};")
 
     batch.extend((
         "DEALLOCATE PREPARE import_product;",
@@ -171,16 +189,15 @@ def import_failure(result: subprocess.CompletedProcess[bytes]) -> ProductImportE
     suffix: str = f" (MariaDB error {code})" if code else ""
     if b"HTZSHOP_IMPORT_SECRET_ERROR" in result.stderr.splitlines():
         return ProductImportError(
-            "Database authentication setup failed. Check the mounted root secret."
+            "Database authentication setup failed. Check the root credential."
         )
     if SCHEMA_MARKER not in markers:
         reason: str
         if code in {"1045", "1698"}:
-            reason = "Database authentication failed. Check the mounted root secret"
+            reason = "Database authentication failed. Check administrator credentials"
         elif not code or code in CONNECTION_ERROR_CODES:
             reason = (
-                "Database connection failed. Check the running Compose project "
-                "and mounted root secret"
+                "Database connection failed. Check the running database and credentials"
             )
         else:
             reason = "Database schema initialization failed. Check the existing schema"
@@ -193,7 +210,7 @@ def import_failure(result: subprocess.CompletedProcess[bytes]) -> ProductImportE
     if COMMIT_MARKER in markers or not code or code in CONNECTION_ERROR_CODES:
         return ProductImportError(
             f"Database commit could not be confirmed{suffix}. "
-            "Check the running Compose project and rerun the same import."
+            "Check the running database and rerun the same import."
         )
     return ProductImportError(
         f"Database write failed{suffix}. "
@@ -201,7 +218,13 @@ def import_failure(result: subprocess.CompletedProcess[bytes]) -> ProductImportE
     )
 
 
-def import_products(products: Sequence[Product], *, update: bool) -> None:
+def import_products(
+    products: Sequence[Product],
+    *,
+    update: bool,
+    host: bool = False,
+    defaults_file: Path | None = None,
+) -> None:
     try:
         schema: str = (REPOSITORY / "migration/products.sql").read_text(
             encoding="ascii"
@@ -209,9 +232,18 @@ def import_products(products: Sequence[Product], *, update: bool) -> None:
         guard: str = (REPOSITORY / "migration/products_import_guard.sql").read_text(
             encoding="ascii"
         )
-        launcher: str = (REPOSITORY / "scripts/csv_importer_client.sh").read_text(
-            encoding="ascii"
-        )
+        launcher_path: Path = REPOSITORY / "scripts/csv_importer_client.sh"
+        if host:
+            command: list[str] = ["mariadb"]
+            if defaults_file is not None:
+                command.append(f"--defaults-file={defaults_file.resolve()}")
+            command.extend((
+                "--default-character-set=utf8mb4", "--batch", "--binary-mode",
+                "--skip-reconnect", "--skip-column-names", "--unbuffered",
+            ))
+        else:
+            launcher: str = launcher_path.read_text(encoding="ascii")
+            command = ["docker", "compose", "exec", "-T", "db", "sh", "-c", launcher]
     except (OSError, UnicodeError) as error:
         raise ProductImportError(
             "Database import files could not be read. Check the checkout."
@@ -219,7 +251,7 @@ def import_products(products: Sequence[Product], *, update: bool) -> None:
 
     try:
         result: subprocess.CompletedProcess[bytes] = subprocess.run(
-            ["docker", "compose", "exec", "-T", "db", "sh", "-c", launcher],
+            command,
             cwd=REPOSITORY,
             input=build_batch(schema, guard, products, update=update),
             capture_output=True,
@@ -227,7 +259,7 @@ def import_products(products: Sequence[Product], *, update: bool) -> None:
         )
     except OSError as error:
         raise ProductImportError(
-            "Could not launch Docker Compose. Check the Docker installation."
+            "Could not launch the database import client. Check the local installation."
         ) from error
 
     if result.returncode != 0 or COMMIT_MARKER not in result.stdout.splitlines():
@@ -241,6 +273,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--update", action="store_true", help="update products with existing IDs"
     )
+    parser.add_argument("--host", action="store_true", help="use the host MariaDB client")
+    parser.add_argument(
+        "--defaults-file", type=Path, metavar="PATH",
+        help="use this MariaDB client options file with --host",
+    )
     defaults: CsvHeaders = CsvHeaders()
     for field in fields(defaults):
         flags: list[str] = [f"--{field.name.replace('_', '-')}"]
@@ -252,6 +289,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     parser.add_argument("csv_path", metavar="CSV_PATH", type=Path)
     args: argparse.Namespace = parser.parse_args(argv)
+    if args.defaults_file is not None and not args.host:
+        parser.error("--defaults-file requires --host")
     headers: CsvHeaders = CsvHeaders(
         args.id, args.name, args.description, args.image_url, args.price
     )
@@ -263,7 +302,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
-        import_products(products, update=args.update)
+        import_products(
+            products, update=args.update, host=args.host, defaults_file=args.defaults_file,
+        )
     except ProductImportError as error:
         print(error, file=sys.stderr)
         return 1
