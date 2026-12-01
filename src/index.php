@@ -7,14 +7,11 @@ ini_set('display_errors', '0');
 require_once __DIR__ . '/routing/QueryNormalizer.php';
 require_once __DIR__ . '/catalog/CatalogReadException.php';
 require_once __DIR__ . '/catalog/CatalogSource.php';
-require_once __DIR__ . '/catalog/CsvCatalogSource.php';
-require_once __DIR__ . '/catalog/DbCatalogSource.php';
+require_once __DIR__ . '/catalog/HttpCatalogSource.php';
 require_once __DIR__ . '/config/ShopConfig.php';
 
 use Ramat\Htzshop\Catalog\CatalogReadException;
-use Ramat\Htzshop\Catalog\CatalogSource;
-use Ramat\Htzshop\Catalog\CsvCatalogSource;
-use Ramat\Htzshop\Catalog\DbCatalogSource;
+use Ramat\Htzshop\Catalog\HttpCatalogSource;
 use Ramat\Htzshop\Config\ShopConfig;
 use Ramat\Htzshop\Routing\QueryNormalizer;
 
@@ -101,15 +98,6 @@ function htzshopTryServeStatic(string $routePath, string $method): bool
     return true;
 }
 
-function htzshopBuildCatalogSource(ShopConfig $config): CatalogSource
-{
-    return match ($config->getCatalogSource()) {
-        'csv' => new CsvCatalogSource($config->getCsvPath()),
-        'db' => new DbCatalogSource(),
-        default => throw new CatalogReadException('Unsupported catalog source'),
-    };
-}
-
 function htzshopRenderHtml(int $statusCode, array $payload, string $method): void
 {
     http_response_code($statusCode);
@@ -176,17 +164,13 @@ function htzshopHandleRequest(): void
         $rawPath = '/';
     }
 
-    $config = null;
-    $configError = false;
+    $config = ShopConfig::fromEnvironment();
+    $basePath = $config->getBasePath();
+    $llmApiBaseUrl = null;
     try {
-        $config = ShopConfig::fromEnvironment();
-        $basePath = $config->getBasePath();
+        $llmApiBaseUrl = $config->getLlmApiBaseUrl();
     } catch (CatalogReadException $exception) {
         error_log($exception->getMessage());
-        $configError = true;
-        $rawBase = getenv('HTZSHOP_BASE_PATH');
-        $trimmedBase = $rawBase !== false ? rtrim(trim($rawBase), '/') : '';
-        $basePath = $trimmedBase === '' ? '' : '/' . ltrim($trimmedBase, '/');
     }
 
     $routePath = null;
@@ -225,7 +209,7 @@ function htzshopHandleRequest(): void
     }
 
     if ($routePath === '/' || $routePath === '') {
-        if ($configError) {
+        if ($llmApiBaseUrl === null) {
             htzshopRenderHtml(503, [
                 'page' => 'error',
                 'query' => '',
@@ -258,7 +242,7 @@ function htzshopHandleRequest(): void
             return;
         }
 
-        if ($configError || $config === null) {
+        if ($llmApiBaseUrl === null) {
             htzshopRenderHtml(503, [
                 'page' => 'error',
                 'query' => $normalizedQuery,
@@ -270,7 +254,7 @@ function htzshopHandleRequest(): void
         }
 
         try {
-            $catalogSource = htzshopBuildCatalogSource($config);
+            $catalogSource = new HttpCatalogSource($llmApiBaseUrl);
             $products = $catalogSource->search($normalizedQuery);
             htzshopRenderHtml(200, [
                 'page' => 'search',

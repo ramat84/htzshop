@@ -1,29 +1,28 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { launchBrowser, withPhpServer } from '../browser_support.mjs';
+import { launchBrowser, withAgentServer, withPhpServer } from '../browser_support.mjs';
 
 const compare = promisify(execFile);
 const BASELINES = fileURLToPath(new URL('./baselines/', import.meta.url));
 const HEIGHT = 950;
 const UPDATE_BASELINES = process.env.HTZSHOP_UPDATE_VISUAL_BASELINES === '1';
 
-const catalog = [
-    'id,name,brand,category,subcategory,description,attributes,image_url,price',
-    '1,מכונת Coffee Pro,Fixture,Coffee,,,,,49.50',
-    '2,Coffee אביזר,Fixture,Coffee,,,,,',
-    '3,מארז Coffee,Fixture,Coffee,,,,,0',
-    '4,מטחנת Coffee,Fixture,Coffee,,,,,',
-    '5,קומקום Coffee,Fixture,Coffee,,,,,89',
-    '6,Coffee מסנן,Fixture,Coffee,,,,,',
-    '7,כוס Coffee,Fixture,Coffee,,,,,',
-    '8,Coffee כלי מדידה,Fixture,Coffee,,,,,',
-].join('\n');
+const products = [
+    ['מכונת Coffee Pro', 49],
+    ['Coffee אביזר', 0],
+    ['מארז Coffee', 0],
+    ['מטחנת Coffee', 0],
+    ['קומקום Coffee', 89],
+    ['Coffee מסנן', 0],
+    ['כוס Coffee', 0],
+    ['Coffee כלי מדידה', 0],
+].map(([name, price], index) => ({ id: index + 1, name, price, image_url: '' }));
 
 const sizes = [
     { width: 360, columns: [1, 2] },
@@ -53,7 +52,8 @@ async function compareScreenshot(page, name, width, actualDirectory) {
     try {
         await compare('compare', ['-metric', 'AE', '-fuzz', '5%', baseline, actual, 'null:']);
     } catch (error) {
-        const changed = Number(error.stderr?.trim());
+        const metric = /^(\d+(?:\.\d+)?)(?:\s+\([\d.eE+-]+\))?$/.exec(error.stderr?.trim() ?? '');
+        const changed = metric ? Number(metric[1]) : Number.NaN;
         if (error.code !== 1 || !Number.isFinite(changed)) throw error;
         assert.ok(changed / (width * HEIGHT) <= 0.005, `${name}: ${changed} pixels differ from the stored baseline`);
     }
@@ -90,14 +90,13 @@ async function checkLayout(page, columns) {
 test('Chromium shop RTL layout and screenshots', async (suite) => {
     const directory = await mkdtemp(join(tmpdir(), 'htzshop-visual-'));
     suite.after(() => rm(directory, { recursive: true, force: true }));
-    const csvPath = join(directory, 'catalog.csv');
-    await writeFile(csvPath, catalog);
     if (UPDATE_BASELINES) await mkdir(BASELINES, { recursive: true });
     const browser = await launchBrowser();
     suite.after(() => browser.close());
     suite.diagnostic(await browser.version());
 
-    await withPhpServer({ HTZSHOP_CSV_PATH: csvPath, HTZSHOP_CATALOG_SOURCE: 'csv' }, async (origin, server) => {
+    const reply = query => query === 'Coffee' ? { status: 200, products } : { status: 404, products: [] };
+    await withAgentServer(reply, agentUrl => withPhpServer({ LLM_API_BASE_URL: agentUrl }, async (origin, server) => {
         server.stderr.resume();
         for (const { width, columns, name, path, ready } of routes) {
             await suite.test(`${name} at ${width}px agrees with the RTL screenshot and layout contract`, async () => {
@@ -114,5 +113,5 @@ test('Chromium shop RTL layout and screenshots', async (suite) => {
                 }
             });
         }
-    });
+    }));
 });

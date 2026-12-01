@@ -9,20 +9,22 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from typing import Any, Final
 
 REPOSITORY: Final[Path] = Path(__file__).resolve().parents[2]
 SRC_DIR: Final[Path] = REPOSITORY / "src"
 TESTS_SHOP_DIR: Final[Path] = Path(__file__).resolve().parent
-CSV_PATH: Final[Path] = REPOSITORY / "migration" / "catalog_no_prices.csv"
 
 
 def clean_env(overrides: Mapping[str, str] | None = None) -> dict[str, str]:
     env: dict[str, str] = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith("HTZSHOP_")
+        if not key.startswith("HTZSHOP_") and key != "LLM_API_BASE_URL"
     }
     if overrides:
         env.update(overrides)
@@ -159,3 +161,67 @@ class PhpServer:
             self._proc.stderr.close()
         self._proc = None
         return stderr
+
+
+@dataclass(frozen=True)
+class AgentReply:
+    status: int
+    body: bytes
+    media_type: str = "application/json"
+    headers: tuple[tuple[str, str], ...] = ()
+
+
+def agent_reply(
+    products: list[dict[str, Any]], status: int = 200, *, text: str | None = None
+) -> AgentReply:
+    status_text = {
+        200: "נמצאו תוצאות",
+        400: "החיפוש לא מתאים: כאן אפשר לחפש מוצרים בלבד.",
+        404: "לא נמצאו תוצאות: אין מוצרים שמתאימים לחיפוש.",
+    }
+    body = json.dumps({
+        "status_code": status,
+        "status_text": text if text is not None else status_text.get(status, "fixture failure"),
+        "results": products,
+    }, ensure_ascii=False).encode()
+    return AgentReply(status, body)
+
+
+class AgentServer:
+    def __init__(self, reply: AgentReply) -> None:
+        self.reply = reply
+        self.requests: list[tuple[str, str, str, Any]] = []
+        fixture = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                media_type = self.headers.get("Content-Type", "")
+                body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                fixture.requests.append(("POST", self.path, media_type, json.loads(body)))
+                response = fixture.reply
+                self.send_response(response.status)
+                self.send_header("Content-Type", response.media_type)
+                self.send_header("Content-Length", str(len(response.body)))
+                for key, value in response.headers:
+                    self.send_header(key, value)
+                self.end_headers()
+                try:
+                    self.wfile.write(response.body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01})
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def __enter__(self) -> AgentServer:
+        self.thread.start()
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.server.shutdown()
+        self.thread.join()
+        self.server.server_close()

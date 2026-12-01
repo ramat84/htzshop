@@ -23,7 +23,7 @@ use Ramat\Htzshop\Catalog\CatalogReadException;
 use Ramat\Htzshop\Config\ShopConfig;
 try {
     $config = ShopConfig::fromEnvironment($argv[1]);
-    $result = [$config->getBasePath(), $config->getCsvPath(), $config->getCatalogSource()];
+    $result = [$config->getBasePath(), $config->getLlmApiBaseUrl()];
 } catch (CatalogReadException $exception) {
     $result = ['catalog_read_error'];
 }
@@ -67,43 +67,38 @@ class ShopConfigTests(unittest.TestCase):
         scratch: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root: Path = Path(scratch.name)
-        (self.root / "src").mkdir()
 
     def config(self, overrides: Mapping[str, str] | None = None) -> list[str]:
         result = run_cmd(["php", "-r", CONFIG, "--", str(self.root)], env=clean_env(overrides))
         self.assertEqual(result.returncode, 0, result.stderr)
         return cast(list[str], json.loads(result.stdout))
 
-    def test_no_settings_yields_root_mount_and_migration_catalog(self) -> None:
-        self.assertEqual(self.config(), ["", str(self.root / "migration/catalog_no_prices.csv"), "csv"])
 
-    def test_dotenv_settings_resolve_the_base_path_and_relative_csv(self) -> None:
-        (self.root / "src/.env").write_text(
-            'HTZSHOP_BASE_PATH="nested/shop/"\nHTZSHOP_CSV_PATH="data/catalog.csv"\n'
-            'HTZSHOP_CATALOG_SOURCE="db"\n',
+    def test_no_settings_yields_root_mount_and_loopback_agent(self) -> None:
+        self.assertEqual(self.config(), ["", "http://127.0.0.1:8010"])
+
+    def test_root_dotenv_normalizes_base_path_and_agent_url(self) -> None:
+        (self.root / ".env").write_text(
+            'HTZSHOP_BASE_PATH="nested/shop/"\nLLM_API_BASE_URL="https://upstream.invalid/prefix/"\n',
             encoding="utf-8",
         )
-        self.assertEqual(self.config(), ["/nested/shop", str(self.root / "data/catalog.csv"), "db"])
+        self.assertEqual(self.config(), ["/nested/shop", "https://upstream.invalid/prefix"])
 
-    def test_environment_settings_override_dotenv(self) -> None:
-        (self.root / "src/.env").write_text(
-            "HTZSHOP_BASE_PATH=/old\nHTZSHOP_CSV_PATH=old.csv\nHTZSHOP_CATALOG_SOURCE=db\n",
+    def test_environment_settings_override_root_dotenv(self) -> None:
+        (self.root / ".env").write_text(
+            "HTZSHOP_BASE_PATH=/old\nLLM_API_BASE_URL=https://upstream.invalid\n",
             encoding="utf-8",
         )
-        path: str = str(self.root / "new.csv")
         self.assertEqual(
-            self.config(
-                {
-                    "HTZSHOP_BASE_PATH": "/",
-                    "HTZSHOP_CSV_PATH": path,
-                    "HTZSHOP_CATALOG_SOURCE": "csv",
-                }
-            ),
-            ["", path, "csv"],
+            self.config({"HTZSHOP_BASE_PATH": "/", "LLM_API_BASE_URL": "http://[::1]:8011"}),
+            ["", "http://[::1]:8011"],
         )
 
-    def test_unknown_driver_raises_catalog_read_exception(self) -> None:
-        self.assertEqual(
-            self.config({"HTZSHOP_CATALOG_SOURCE": "unknown"}),
-            ["catalog_read_error"],
-        )
+    def test_invalid_agent_url_raises_catalog_read_exception(self) -> None:
+        for url in (
+            "", "file:///tmp/file", "http://", "https://host.invalid:65536",
+            "https://credential@host.invalid", "https://host.invalid/?q=x",
+            "https://host.invalid/#fragment",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.config({"LLM_API_BASE_URL": url}), ["catalog_read_error"])

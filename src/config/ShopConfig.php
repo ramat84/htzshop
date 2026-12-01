@@ -8,26 +8,15 @@ use Ramat\Htzshop\Catalog\CatalogReadException;
 
 final class ShopConfig
 {
-    public const string DEFAULT_CATALOG_SOURCE = 'csv';
-    public const array ALLOWED_CATALOG_SOURCES = ['csv', 'db'];
+    public const string DEFAULT_LLM_API_BASE_URL = 'http://127.0.0.1:8010';
 
     private string $basePath;
-    private string $csvPath;
-    private string $catalogSource;
 
     public function __construct(
         string $basePath,
-        string $csvPath,
-        string $catalogSource
+        private readonly string $llmApiBaseUrl = self::DEFAULT_LLM_API_BASE_URL
     ) {
-        $normalizedSource = strtolower(trim($catalogSource));
-        if (!in_array($normalizedSource, self::ALLOWED_CATALOG_SOURCES, true)) {
-            throw new CatalogReadException('Invalid catalog source configuration.');
-        }
-
         $this->basePath = self::normalizeBasePath($basePath);
-        $this->csvPath = $csvPath;
-        $this->catalogSource = $normalizedSource;
     }
 
     public static function fromEnvironment(?string $projectRoot = null): self
@@ -36,21 +25,12 @@ final class ShopConfig
             ? rtrim($projectRoot, '/\\')
             : dirname(__DIR__, 2);
 
-        $dotEnv = self::parseDotEnv($root . '/src/.env');
+        $dotEnv = self::parseDotEnv($root . '/.env');
 
-        $rawBasePath = self::readSetting('HTZSHOP_BASE_PATH', $dotEnv) ?? '';
-        $rawCsvPath = self::readSetting('HTZSHOP_CSV_PATH', $dotEnv);
-        $rawCatalogSource = self::readSetting('HTZSHOP_CATALOG_SOURCE', $dotEnv);
-
-        $resolvedCsvPath = ($rawCsvPath !== null && trim($rawCsvPath) !== '')
-            ? self::resolvePath(trim($rawCsvPath), $root)
-            : $root . '/migration/catalog_no_prices.csv';
-
-        $catalogSource = ($rawCatalogSource !== null && trim($rawCatalogSource) !== '')
-            ? $rawCatalogSource
-            : self::DEFAULT_CATALOG_SOURCE;
-
-        return new self($rawBasePath, $resolvedCsvPath, $catalogSource);
+        return new self(
+            self::readSetting('HTZSHOP_BASE_PATH', $dotEnv) ?? '',
+            self::readSetting('LLM_API_BASE_URL', $dotEnv) ?? self::DEFAULT_LLM_API_BASE_URL
+        );
     }
 
     public function getBasePath(): string
@@ -58,14 +38,23 @@ final class ShopConfig
         return $this->basePath;
     }
 
-    public function getCsvPath(): string
+    public function getLlmApiBaseUrl(): string
     {
-        return $this->csvPath;
-    }
+        $url = trim($this->llmApiBaseUrl);
+        $parts = parse_url($url);
+        if (
+            filter_var($url, FILTER_VALIDATE_URL) === false
+            || !is_array($parts)
+            || !in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true)
+            || !isset($parts['host'])
+            || isset($parts['user']) || isset($parts['pass'])
+            || isset($parts['query']) || isset($parts['fragment'])
+            || str_contains($url, '\\')
+        ) {
+            throw new CatalogReadException('Invalid LLM_API_BASE_URL configuration.');
+        }
 
-    public function getCatalogSource(): string
-    {
-        return $this->catalogSource;
+        return rtrim($url, '/');
     }
 
     private static function normalizeBasePath(string $basePath): string
@@ -76,15 +65,6 @@ final class ShopConfig
         }
 
         return '/' . ltrim($trimmed, '/');
-    }
-
-    private static function resolvePath(string $path, string $root): string
-    {
-        if (str_starts_with($path, '/') || preg_match('/^[A-Za-z]:[\/\\\\]/', $path) === 1) {
-            return $path;
-        }
-
-        return $root . '/' . ltrim($path, '/');
     }
 
     private static function parseDotEnv(string $filePath): array

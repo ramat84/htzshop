@@ -1,14 +1,20 @@
 import re
-import tempfile
 import unittest
-from pathlib import Path
 from urllib.parse import quote
 
-from tests.shop.support import PhpServer, extract_initial_data, http_get
+from tests.shop.support import (
+    AgentReply,
+    AgentServer,
+    PhpServer,
+    agent_reply,
+    extract_initial_data,
+    free_port,
+    http_get,
+)
 
 
 class ShopHttpTest(unittest.TestCase):
-    def test_home_and_assets_under_custom_base_path(self):
+    def test_home_and_assets_under_custom_base_path(self) -> None:
         with PhpServer({"HTZSHOP_BASE_PATH": "/shop"}) as server:
             status, headers, body = http_get(server.base_url + "/shop/")
             self.assertEqual(status, 200)
@@ -24,8 +30,11 @@ class ShopHttpTest(unittest.TestCase):
                     self.assertIn(mime, headers["content-type"])
                     self.assertTrue(payload)
 
-    def test_search_embeds_normalized_query_as_json(self):
-        with PhpServer() as server:
+    def test_search_embeds_normalized_query_as_json(self) -> None:
+        with (
+            AgentServer(agent_reply([], 404)) as agent,
+            PhpServer({"LLM_API_BASE_URL": agent.url}) as server,
+        ):
             for query in ("  מחשב  ", "  Samsung  ", '  א / ? # % . " < >  ', "א" * 201):
                 with self.subTest(query=query):
                     status, headers, body = http_get(server.base_url + "/search/" + quote(query, safe=""))
@@ -37,8 +46,9 @@ class ShopHttpTest(unittest.TestCase):
                     self.assertIsInstance(data["products"], list)
                     embedded = re.search(r'<script id="initial-data"[^>]*>(.*?)</script>', body).group(1)
                     self.assertNotIn("<", embedded)
+                    self.assertEqual(agent.requests[-1][3], {"q": data["query"]})
 
-    def test_empty_search_redirects_to_mount_root(self):
+    def test_empty_search_redirects_to_mount_root(self) -> None:
         with PhpServer({"HTZSHOP_BASE_PATH": "/shop"}) as server:
             for route in ("/search/", "/search/%20"):
                 with self.subTest(route=route):
@@ -46,9 +56,9 @@ class ShopHttpTest(unittest.TestCase):
                     self.assertEqual(status, 302)
                     self.assertEqual(headers["location"], "/shop/")
 
-    def test_nonpublic_addresses_return_html_404(self):
+    def test_nonpublic_addresses_return_html_404(self) -> None:
         with PhpServer() as server:
-            for route in ("/missing", "/api/products", "/src/catalog/CsvCatalogSource.php",
+            for route in ("/missing", "/api/products", "/src/catalog/HttpCatalogSource.php",
                           "/.env.example", "/migration/catalog_no_prices.csv"):
                 with self.subTest(route=route):
                     status, headers, body = http_get(server.base_url + route)
@@ -56,14 +66,23 @@ class ShopHttpTest(unittest.TestCase):
                     self.assertIn("text/html", headers["content-type"])
                     self.assertEqual(extract_initial_data(body)["page"], "not_found")
 
-    def test_invalid_catalog_returns_generic_503(self):
-        with tempfile.TemporaryDirectory() as directory:
-            malformed = Path(directory) / "bad-header.csv"
-            malformed.write_text("invalid,header\n", encoding="utf-8")
-            for catalog in (Path(directory) / "missing.csv", malformed):
-                with self.subTest(catalog=catalog), PhpServer({"HTZSHOP_CSV_PATH": str(catalog)}) as server:
-                    status, _, body = http_get(server.base_url + "/search/Samsung")
-                    self.assertEqual(status, 503)
-                    self.assertEqual(extract_initial_data(body)["page"], "error")
-                    self.assertNotIn(directory, body)
-                    self.assertNotIn("Stack trace", body)
+
+    def test_unavailable_upstream_returns_generic_503(self) -> None:
+        with PhpServer({"LLM_API_BASE_URL": f"http://127.0.0.1:{free_port()}"}) as server:
+            self.assert_generic_search_error(server)
+
+    def test_invalid_configuration_returns_generic_503(self) -> None:
+        with PhpServer({"LLM_API_BASE_URL": "file:///private-fixture-path"}) as server:
+            self.assert_generic_search_error(server)
+
+    def test_malformed_upstream_response_returns_generic_503(self) -> None:
+        reply = AgentReply(200, b"private-fixture-path")
+        with AgentServer(reply) as agent, PhpServer({"LLM_API_BASE_URL": agent.url}) as server:
+            self.assert_generic_search_error(server)
+
+    def assert_generic_search_error(self, server: PhpServer) -> None:
+        status, _, body = http_get(server.base_url + "/search/Samsung")
+        self.assertEqual(status, 503)
+        self.assertEqual(extract_initial_data(body)["page"], "error")
+        self.assertNotIn("private-fixture-path", body)
+        self.assertNotIn("Stack trace", body)

@@ -3,13 +3,8 @@ export type PageKind = 'home' | 'search' | 'error' | 'not_found';
 export interface Product {
     id: string;
     name: string;
-    brand: string;
-    category: string;
-    subcategory: string;
-    description: string;
-    attributes: string;
     image_url: string;
-    price?: number;
+    price: number;
 }
 
 export interface InitialPageData {

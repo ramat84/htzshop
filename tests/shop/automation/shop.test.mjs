@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
-import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import puppeteer from 'puppeteer';
-import { launchBrowser, withPhpServer } from '../browser_support.mjs';
+import { launchBrowser, withAgentServer, withPhpServer } from '../browser_support.mjs';
 
 const INPUT = '#search-input';
 const SUBMIT = 'button[type=submit]';
@@ -15,12 +12,7 @@ const PRODUCT_NAMES = Array.from({ length: 24 }, (_, index) => (
     index === 0 ? FIRST_NAME : `Coffee אביזר ${String(index).padStart(2, '0')}`
 ));
 
-function csvRow(fields) {
-    return fields.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(',');
-}
-
-async function withCatalog(callback) {
-    const dir = await mkdtemp(join(tmpdir(), 'htzshop-browser-'));
+async function withShop(browser, callback, { base = '', broken = false } = {}) {
     const imageRequests = new Set();
     const imageServer = createServer((request, response) => {
         imageRequests.add(request.url);
@@ -37,42 +29,44 @@ async function withCatalog(callback) {
             imageServer.once('error', reject);
             imageServer.listen(0, '127.0.0.1', resolve);
         });
-        const origin = `http://127.0.0.1:${imageServer.address().port}`;
-        const csvPath = join(dir, 'catalog.csv');
-        const rows = PRODUCT_NAMES.map((name, index) => csvRow([
-            index + 100, name, 'Test Brand', 'Coffee', 'כלי קפה', 'קפה', '',
-            `${origin}/${index}.svg`, index === 0 ? '49.50' : '',
-        ]));
-        await writeFile(csvPath, [
-            'id,name,brand,category,subcategory,description,attributes,image_url,price',
-            ...rows,
-        ].join('\n'));
-        await callback(csvPath, imageRequests, dir);
+        const imageOrigin = `http://127.0.0.1:${imageServer.address().port}`;
+        const products = PRODUCT_NAMES.map((name, index) => ({
+            id: index + 100,
+            name,
+            price: index === 0 ? 49 : 0,
+            image_url: `${imageOrigin}/${index}.svg`,
+        }));
+        let unavailable = broken;
+        let beforeReply = async () => {};
+        const reply = async query => {
+            await beforeReply();
+            if (unavailable) return { status: 503, products: [] };
+            if (query === 'Coffee' || query === 'קפה' || query === 'קפה Coffee') {
+                return { status: 200, products };
+            }
+            return { status: 404, products: [] };
+        };
+        await withAgentServer(reply, async agentUrl => {
+            await withPhpServer({ LLM_API_BASE_URL: agentUrl, HTZSHOP_BASE_PATH: base }, async (origin, server) => {
+                server.stderr.resume();
+                const context = await browser.createBrowserContext();
+                try {
+                    const page = await context.newPage();
+                    page.setDefaultTimeout(7000);
+                    const controls = {
+                        recover: () => { unavailable = false; },
+                        beforeReply: (handler) => { beforeReply = handler; },
+                    };
+                    await callback(page, origin + base, imageRequests, controls);
+                } finally {
+                    await context.close();
+                }
+            });
+        });
     } finally {
         imageServer.closeAllConnections();
         await new Promise((resolve) => imageServer.close(resolve));
-        await rm(dir, { recursive: true, force: true });
     }
-}
-
-async function withShop(browser, callback, { base = '', broken = false } = {}) {
-    await withCatalog(async (csvPath, imageRequests, dir) => {
-        await withPhpServer({
-            HTZSHOP_CSV_PATH: broken ? join(dir, 'recover.csv') : csvPath,
-            HTZSHOP_BASE_PATH: base,
-            HTZSHOP_CATALOG_SOURCE: 'csv',
-        }, async (origin, server) => {
-            server.stderr.resume();
-            const context = await browser.createBrowserContext();
-            try {
-                const page = await context.newPage();
-                page.setDefaultTimeout(7000);
-                await callback(page, origin + base, imageRequests, { csvPath, dir });
-            } finally {
-                await context.close();
-            }
-        });
-    });
 }
 
 async function home(page, baseUrl) {
@@ -257,11 +251,11 @@ for (const [engine, launch] of engines) {
             assert.deepEqual(await articleNames(page), []);
         });
 
-        await scenario('retry reloads a 503 search after the catalog becomes available', async (page, url, _, { csvPath, dir }) => {
+        await scenario('retry reloads a 503 search after the agent becomes available', async (page, url, _, { recover }) => {
             assert.equal((await results(page, url, 'Coffee')).status(), 503);
             await page.waitForSelector('[role=alert]');
             assert.match(await page.$eval('[role=alert]', (alert) => alert.textContent), /לא ניתן לטעון את קטלוג המוצרים/);
-            await copyFile(csvPath, join(dir, 'recover.csv'));
+            recover();
             const [response] = await Promise.all([
                 page.waitForNavigation(), page.click('[role=alert] button'),
             ]);
@@ -270,7 +264,7 @@ for (const [engine, launch] of engines) {
             assert.deepEqual(await articleNames(page), PRODUCT_NAMES);
         }, { broken: true });
 
-        await scenario('mixed names, optional prices and image fallback render on the results page', async (page, url) => {
+        await scenario('mixed names, integer prices and image fallback render on the results page', async (page, url) => {
             await results(page, url, 'Coffee');
             await page.waitForSelector('article [role=img]');
             const rendered = await page.$$eval('article', (cards) => {
@@ -283,7 +277,7 @@ for (const [engine, launch] of engines) {
                     direction: heading.dir,
                     bidi: getComputedStyle(heading).unicodeBidi,
                     price: first.querySelector('p')?.textContent,
-                    priceOmitted: !second.textContent.includes('₪'),
+                    zeroPrice: second.querySelector('p')?.textContent,
                     alt: image.alt,
                     loading: image.loading,
                     fit: getComputedStyle(image).objectFit,
@@ -294,7 +288,7 @@ for (const [engine, launch] of engines) {
             });
             assert.deepEqual(rendered, {
                 heading: FIRST_NAME, direction: 'auto', bidi: 'plaintext',
-                price: '₪49.50', priceOmitted: true, alt: FIRST_NAME,
+                price: '₪49', zeroPrice: '₪0', alt: FIRST_NAME,
                 loading: 'lazy', fit: 'cover', position: '50% 50%', square: true,
                 placeholder: PRODUCT_NAMES[1],
             });
@@ -317,56 +311,40 @@ for (const [engine, launch] of engines) {
             assert.deepEqual(await measure(), before);
         });
 
-        await scenario('a pending submission shows a loading state and history restores the form', async (page, url) => {
+        await scenario('a pending submission shows a loading state and history restores the form', async (page, url, _, { beforeReply }) => {
             let release;
             let markRequested;
             const held = new Promise((resolve) => { release = resolve; });
             const requested = new Promise((resolve) => { markRequested = resolve; });
-            const proxy = createServer(async (request, response) => {
-                try {
-                    if (request.url.startsWith('/search/')) {
-                        markRequested();
-                        await held;
-                    }
-                    const upstream = await fetch(url + request.url, { redirect: 'manual' });
-                    response.writeHead(upstream.status, Object.fromEntries(upstream.headers))
-                        .end(Buffer.from(await upstream.arrayBuffer()));
-                } catch (error) {
-                    response.writeHead(502).end(String(error));
-                }
+            beforeReply(async () => {
+                markRequested();
+                await held;
             });
-            await new Promise((resolve, reject) => {
-                proxy.once('error', reject);
-                proxy.listen(0, '127.0.0.1', resolve);
-            });
-            const proxyUrl = `http://127.0.0.1:${proxy.address().port}`;
+            await home(page, url);
+            await enterQuery(page, 'Coffee');
+            const navigation = page.waitForNavigation();
             try {
-                await home(page, proxyUrl);
-                await enterQuery(page, 'Coffee');
-                const navigation = page.waitForNavigation();
-                try {
-                    const state = await page.evaluate((submitSelector) => {
-                        const button = document.querySelector(submitSelector);
-                        button.form.requestSubmit(button);
-                        return {
-                            status: document.querySelector('[role=status]')?.textContent,
-                            disabled: button.disabled,
-                        };
-                    }, SUBMIT);
-                    await Promise.race([requested, navigation]);
-                    assert.deepEqual(state, { status: 'מחפשים מוצרים...', disabled: true });
-                } finally {
-                    release();
-                    await navigation;
-                }
-                await navigateHistory(page, -1, `${proxyUrl}/`);
-                await page.waitForSelector(INPUT);
-                assert.equal(await page.$('[role=status]'), null);
-                assert.equal(await inputValue(page), '');
+                const state = await page.evaluate((submitSelector) => {
+                    const button = document.querySelector(submitSelector);
+                    button.form.requestSubmit(button);
+                    return {
+                        status: document.querySelector('[role=status]')?.textContent,
+                        disabled: button.disabled,
+                    };
+                }, SUBMIT);
+                await Promise.race([
+                    requested,
+                    navigation.then(() => assert.fail('Search finished before the agent stand-in received the request')),
+                ]);
+                assert.deepEqual(state, { status: 'מחפשים מוצרים...', disabled: true });
             } finally {
-                proxy.closeAllConnections();
-                await new Promise((resolve) => proxy.close(resolve));
+                release();
+                await navigation;
             }
+            await navigateHistory(page, -1, `${url}/`);
+            await page.waitForSelector(INPUT);
+            assert.equal(await page.$('[role=status]'), null);
+            assert.equal(await inputValue(page), '');
         });
     });
 }

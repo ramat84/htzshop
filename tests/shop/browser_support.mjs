@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import { createServer } from 'node:http';
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import puppeteer from './node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js';
@@ -65,7 +67,7 @@ export async function withPhpServer(envOverrides, callback) {
     const port = await getFreePort();
     const env = {};
     for (const [k, v] of Object.entries(process.env)) {
-        if (!k.startsWith('HTZSHOP_')) {
+        if (!k.startsWith('HTZSHOP_') && k !== 'LLM_API_BASE_URL') {
             env[k] = v;
         }
     }
@@ -112,4 +114,42 @@ async function waitForPort(host, port, proc) {
         await new Promise((r) => setTimeout(r, 50));
     }
     throw new Error(`Timed out waiting for PHP server on ${host}:${port}`);
+}
+
+export async function withAgentServer(reply, callback) {
+    const server = createServer(async (request, response) => {
+        if (request.method !== 'POST' || request.url !== '/api/products/agent-search') {
+            response.writeHead(404).end();
+            return;
+        }
+
+        try {
+            const chunks = [];
+            for await (const chunk of request) chunks.push(chunk);
+            const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            assert.deepEqual(Object.keys(body), ['q']);
+            assert.equal(typeof body.q, 'string');
+            const { status, products } = await reply(body.q);
+            const statusText = {
+                200: 'נמצאו תוצאות',
+                404: 'לא נמצאו תוצאות: אין מוצרים שמתאימים לחיפוש.',
+                503: 'השירות עמוס',
+            };
+            response.writeHead(status, { 'Content-Type': 'application/json' }).end(
+                JSON.stringify({ status_code: status, status_text: statusText[status], results: products }),
+            );
+        } catch {
+            response.writeHead(500).end();
+        }
+    });
+    try {
+        await new Promise((resolve, reject) => {
+            server.once('error', reject);
+            server.listen(0, '127.0.0.1', resolve);
+        });
+        return await callback(`http://127.0.0.1:${server.address().port}`);
+    } finally {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+    }
 }
