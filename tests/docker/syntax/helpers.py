@@ -32,7 +32,7 @@ HOST_ONLY_VARIABLES: Final[tuple[str, ...]] = (
 
 SHELL_SCRIPTS: Final[Mapping[str, str]] = {
     "docker/common/check-listening": "sh",
-    "docker/db/entrypoint": "sh",
+    "docker/db/entrypoint": "bash",
     "docker/llm-api/entrypoint": "sh",
     "docker/web/entrypoint": "bash",
     "scripts/create-secrets.sh": "bash",

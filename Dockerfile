@@ -85,4 +85,4 @@ USER 0:0
 HEALTHCHECK --interval=5s --timeout=3s --start-period=120s --start-interval=1s --retries=12 \
     CMD test -f /run/mysqld/htzshop-ready && check-listening 3306
 ENTRYPOINT ["db-entrypoint"]
-CMD ["mariadbd"]
+CMD ["mariadbd", "--innodb-linux-aio=aio"]

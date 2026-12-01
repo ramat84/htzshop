@@ -1,6 +1,6 @@
-#!/bin/sh
+#!/bin/bash
 set +x
-set -eu
+set -euo pipefail
 umask 077
 
 app=/srv/app
@@ -131,7 +131,12 @@ forward_signal() {
 }
 
 bootstrap_pid=
-docker-entrypoint.sh "$@" &
+docker-entrypoint.sh "$@" > >(
+    sed -u -E \
+        -e '/^[0-9-]+ [0-9:+-]+ \[Note\] \[Entrypoint\]: /d' \
+        -e '/^[0-9-]+ [0-9:]+ [0-9]+ \[Note\] /d' \
+        -e "/^Version: '[^']+'  socket: '[^']+'  port: [0-9]+  mariadb\.org binary distribution$/d"
+) 2>&1 &
 server_pid=$!
 trap forward_signal HUP INT TERM
 initialize &
