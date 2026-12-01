@@ -17,6 +17,8 @@
 !src/routing/*.php
 !src/public/assets/app.css
 !src/public/assets/app.js
+!src/public/uploads/
+!src/public/uploads/*.webp
 !src/product_api/*.py
 src/product_api/fixture.py
 !src/product_api/pyproject.toml

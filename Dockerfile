@@ -16,7 +16,7 @@ COPY --chmod=0644 src/index.php /srv/app/index.php
 COPY src/catalog/ /srv/app/catalog/
 COPY src/config/ /srv/app/config/
 COPY src/routing/ /srv/app/routing/
-COPY src/public/assets/ /srv/app/public/assets/
+COPY src/public/ /srv/app/public/
 VOLUME ["/tmp"]
 WORKDIR /srv/app
 USER 82:82
