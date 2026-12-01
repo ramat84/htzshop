@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable, Iterable
 
 from product_api.app import create_app
 from product_api.contracts import ApiLimits, Product
-from product_api.fixture import FixtureProductRepository
+from fixture import FixtureProductRepository
 
 SEARCH = "/api/products/search"
 RANDOM = "/api/products/random"
@@ -135,6 +135,34 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
             app, method="POST", path=SEARCH, headers=headers, receive=receive, body=body,
         )
 
+    async def test_retrieval_header_adds_only_bounded_search_metadata(self) -> None:
+        product: Product = Product(
+            21, "Catalog kettle", 31, IMAGE_URL,
+            description="ש" * 201,
+            attributes="א" * 161,
+            brand="b" * 61,
+            category="c" * 61,
+            subcategory="s" * 61,
+        )
+        app = create_app(Repository((product,)))
+        retrieval = ((b"x-htzshop-retrieval", b"1"),)
+        result = await self.search(app, query("Kettle"), headers=JSON_HEADERS + retrieval)
+        status, headers, payload = result
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(headers[b"cache-control"], b"no-store")
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(payload["results"], [{
+            "id": 21, "name": "Catalog kettle", "price": 31, "image_url": IMAGE_URL,
+            "description": "ש" * 200,
+            "attributes": "א" * 160,
+            "brand": "b" * 60, "category": "c" * 60, "subcategory": "s" * 60,
+        }])
+        self.assert_envelope(await self.call(app, headers=retrieval), 200)
+        self.assert_envelope(
+            await self.search(app, query("Kettle"), headers=JSON_HEADERS + retrieval * 2),
+            200,
+        )
+
     def assert_envelope(
         self,
         response: tuple[int, dict[bytes, bytes], object],
@@ -176,7 +204,7 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
             5: "Élan Travel Mug",
             6: "Orbit Mixing Bowl",
         }
-        results = self.assert_envelope(await self.call(create_app()), 200)
+        results = self.assert_envelope(await self.call(create_app(FixtureProductRepository())), 200)
         self.assertEqual(len(results), 4)
         self.assertEqual(len({row["id"] for row in results}), 4)
         for row in results:
@@ -201,7 +229,7 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_multilingual_fixture_search_matches_every_term_and_orders_ids(self) -> None:
         results = self.assert_envelope(
-            await self.search(create_app(), query(" קומקום  KET!tle ")), 200,
+            await self.search(create_app(FixtureProductRepository()), query(" קומקום  KET!tle ")), 200,
         )
         self.assertEqual(results, [
             {"id": 1, "name": "קומקום Kettle Teal 2", "price": 129,
@@ -222,7 +250,7 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
         ])
 
     async def test_unmatched_search_returns_404(self) -> None:
-        self.assert_envelope(await self.search(create_app(), query("Kettle Atlas")), 404)
+        self.assert_envelope(await self.search(create_app(FixtureProductRepository()), query("Kettle Atlas")), 404)
 
     async def test_empty_filtered_search_returns_404_without_repository_call(self) -> None:
         for value in ("", "  ", "!😀\t!", " ! 😀 ٣ "):
@@ -232,7 +260,7 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(repository.calls, [])
 
     async def test_wrong_paths_and_methods_use_framework_errors(self) -> None:
-        app = create_app()
+        app = create_app(FixtureProductRepository())
         for method, path, status in (
             ("GET", RANDOM + "/", 404), ("POST", SEARCH + "/", 404),
             ("GET", SEARCH, 405), ("POST", RANDOM, 405),
@@ -306,7 +334,7 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
             (b"content-encoding", b"Identity"),
             (b"content-length", f"00{len(body)}".encode("ascii")),
         )
-        self.assert_envelope(await self.search(create_app(), body, headers=headers), 200)
+        self.assert_envelope(await self.search(create_app(FixtureProductRepository()), body, headers=headers), 200)
 
     async def test_unsupported_media_and_encoding_return_415_before_reading(self) -> None:
         for headers in (
@@ -321,7 +349,7 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(headers=headers):
                 request = Request()
-                response = await self.search(create_app(), headers=headers, receive=request.receive)
+                response = await self.search(create_app(FixtureProductRepository()), headers=headers, receive=request.receive)
                 self.assert_envelope(response, 415)
                 self.assertEqual(request.reads, 0)
 
@@ -337,7 +365,7 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(length_headers=length_headers):
                 request = Request()
                 response = await self.search(
-                    create_app(), headers=JSON_HEADERS + length_headers, receive=request.receive,
+                    create_app(FixtureProductRepository()), headers=JSON_HEADERS + length_headers, receive=request.receive,
                 )
                 self.assert_envelope(response, 400)
                 self.assertEqual(request.reads, 0)
@@ -347,24 +375,24 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
         for declared in (len(body) - 1, len(body) + 1):
             with self.subTest(declared=declared):
                 headers = JSON_HEADERS + ((b"content-length", str(declared).encode("ascii")),)
-                self.assert_envelope(await self.search(create_app(), body, headers=headers), 400)
+                self.assert_envelope(await self.search(create_app(FixtureProductRepository()), body, headers=headers), 400)
 
     async def test_random_rejects_nonempty_body_with_or_without_length(self) -> None:
         for headers in ((), ((b"content-length", b"1"),)):
             with self.subTest(headers=headers):
-                self.assert_envelope(await self.call(create_app(), headers=headers, body=b"x"), 400)
+                self.assert_envelope(await self.call(create_app(FixtureProductRepository()), headers=headers, body=b"x"), 400)
 
     async def test_search_accepts_default_body_cap_in_multiple_chunks(self) -> None:
         body = query("Kettle").ljust(4096)
         request = Request((body_event(body[:2000], more=True), body_event(body[2000:])))
-        self.assert_envelope(await self.search(create_app(), receive=request.receive), 200)
+        self.assert_envelope(await self.search(create_app(FixtureProductRepository()), receive=request.receive), 200)
 
     async def test_search_rejects_declared_oversize_before_reading(self) -> None:
         for length in (b"4097", b"9" * 4400):
             with self.subTest(header_digits=len(length)):
                 request = Request()
                 response = await self.search(
-                    create_app(), headers=JSON_HEADERS + ((b"content-length", length),),
+                    create_app(FixtureProductRepository()), headers=JSON_HEADERS + ((b"content-length", length),),
                     receive=request.receive,
                 )
                 self.assert_envelope(response, 413)
@@ -372,7 +400,7 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_search_rejects_measured_oversize_without_draining_body(self) -> None:
         request = Request((body_event(b" " * 4096, more=True), body_event(b" ", more=True)))
-        self.assert_envelope(await self.search(create_app(), receive=request.receive), 413)
+        self.assert_envelope(await self.search(create_app(FixtureProductRepository()), receive=request.receive), 413)
         self.assertEqual(request.reads, 2)
 
     async def test_repository_exceptions_return_generic_500_on_both_routes(self) -> None:
@@ -400,12 +428,12 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
                 self.assert_envelope(response, 500)
 
     async def test_first_body_event_timeout_releases_capacity(self) -> None:
-        app = create_app(limits=ApiLimits(max_in_flight=1, body_timeout_seconds=0.02))
+        app = create_app(FixtureProductRepository(), limits=ApiLimits(max_in_flight=1, body_timeout_seconds=0.02))
         self.assert_envelope(await self.call(app, receive=Request().receive), 408)
         self.assert_envelope(await self.call(app), 200)
 
     async def test_incomplete_search_body_timeout_releases_capacity(self) -> None:
-        app = create_app(limits=ApiLimits(max_in_flight=1, body_timeout_seconds=0.02))
+        app = create_app(FixtureProductRepository(), limits=ApiLimits(max_in_flight=1, body_timeout_seconds=0.02))
         request = Request((body_event(b"{", more=True),))
         self.assert_envelope(await self.search(app, receive=request.receive), 408)
         self.assert_envelope(await self.search(app, query("Kettle")), 200)
@@ -488,6 +516,7 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_request_spends_token_and_rate_budget_refills(self) -> None:
         now = 0.0
         app = create_app(
+            FixtureProductRepository(),
             limits=ApiLimits(rate_capacity=1, rate_per_second=0.25),
             clock=lambda: now,
         )
@@ -527,7 +556,7 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
         self.assert_envelope(await self.search(app, query("Kettle")), 200)
 
     async def test_unexpected_receive_exception_returns_generic_500(self) -> None:
-        app = create_app(limits=ApiLimits(max_in_flight=1))
+        app = create_app(FixtureProductRepository(), limits=ApiLimits(max_in_flight=1))
 
         async def receive() -> Event:
             raise RuntimeError("synthetic private diagnostic")

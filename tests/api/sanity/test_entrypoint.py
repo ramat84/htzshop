@@ -1,48 +1,49 @@
 import asyncio
 import json
 import unittest
-from typing import cast
+from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from product_api.app import app
 
 
 class EntrypointTests(unittest.IsolatedAsyncioTestCase):
-    async def test_default_app_serves_synthetic_products(self) -> None:
+    async def test_default_app_checks_real_table_with_database_repository(self) -> None:
         self.assertIsInstance(app, FastAPI)
-        sent: list[dict[str, object]] = []
-        request_sent: bool = False
-        response_finished: asyncio.Event = asyncio.Event()
+        for error, status, response in (
+            (None, 200, {"status": "ok"}),
+            (ConnectionError("private backend details"), 503, {"status": "unavailable"}),
+        ):
+            with self.subTest(status=status):
+                sent: list[dict[str, object]] = []
+                request: asyncio.Queue[dict[str, object]] = asyncio.Queue()
+                request.put_nowait({"type": "http.request", "body": b"", "more_body": False})
 
-        async def receive() -> dict[str, object]:
-            nonlocal request_sent
-            if not request_sent:
-                request_sent = True
-                return {"type": "http.request", "body": b"", "more_body": False}
-            await response_finished.wait()
-            return {"type": "http.disconnect"}
+                async def send(message: dict[str, object]) -> None:
+                    sent.append(message)
 
-        async def send(message: dict[str, object]) -> None:
-            sent.append(message)
-            if message["type"] == "http.response.body":
-                response_finished.set()
+                with patch("product_api.mariadb_repository.MySQLConnection") as driver:
+                    connection = driver.return_value
+                    connection.connect = AsyncMock(side_effect=error)
+                    connection.shutdown = AsyncMock()
+                    cursor = AsyncMock()
+                    cursor.fetchall.return_value = []
+                    connection.cursor = AsyncMock(return_value=cursor)
+                    await app(
+                        {
+                            "type": "http", "method": "GET", "path": "/healthz",
+                            "headers": [], "query_string": b"",
+                        },
+                        request.get, send,
+                    )
+                    self.assertEqual(driver.call_args.kwargs["database"], "htzshop")
+                    connection.connect.assert_awaited_once()
+                    connection.shutdown.assert_awaited_once()
+                    if error is None:
+                        connection.cursor.assert_awaited_once_with(prepared=True)
+                        cursor.execute.assert_awaited_with("SELECT id FROM products LIMIT 1", ())
+                    else:
+                        cursor.execute.assert_not_awaited()
 
-        await app(
-            {
-                "type": "http",
-                "method": "GET",
-                "path": "/api/products/random",
-                "headers": [],
-                "query_string": b"",
-            },
-            receive,
-            send,
-        )
-        self.assertEqual(sent[0]["status"], 200)
-        body: bytes = cast(bytes, sent[1]["body"])
-        payload: dict[str, object] = json.loads(body)
-        products: list[dict[str, object]] = cast(
-            list[dict[str, object]], payload["results"]
-        )
-        self.assertEqual(len(products), 4)
-        self.assertTrue(all(row["id"] in range(1, 7) for row in products))
+                self.assertEqual(sent[0]["status"], status)
+                self.assertEqual(json.loads(sent[1]["body"]), response)

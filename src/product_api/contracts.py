@@ -24,6 +24,11 @@ class Product:
     name: str
     price: int
     image_url: str
+    description: str = ""
+    brand: str = ""
+    category: str = ""
+    subcategory: str = ""
+    attributes: str = ""
 
 
 @dataclass(frozen=True)
@@ -118,23 +123,33 @@ def api_response(
     results: tuple[Product, ...] = (),
     *,
     retry_after: int | None = None,
+    include_metadata: bool = False,
 ) -> JSONResponse:
     headers: dict[str, str] = {"Cache-Control": "no-store"}
     if retry_after is not None:
         headers["Retry-After"] = str(retry_after)
+    results_payload: list[dict[str, str | int]] = []
+    for product in results:
+        payload: dict[str, str | int] = {
+            "id": product.id,
+            "name": product.name,
+            "price": product.price,
+            "image_url": product.image_url,
+        }
+        if include_metadata:
+            payload.update(
+                description=product.description[:200],
+                brand=product.brand[:60],
+                category=product.category[:60],
+                subcategory=product.subcategory[:60],
+                attributes=product.attributes[:160],
+            )
+        results_payload.append(payload)
     return JSONResponse(
         {
             "status_code": status_code,
             "status_text": STATUS_TEXT[status_code],
-            "results": [
-                {
-                    "id": product.id,
-                    "name": product.name,
-                    "price": product.price,
-                    "image_url": product.image_url,
-                }
-                for product in results
-            ],
+            "results": results_payload,
         },
         status_code=status_code,
         headers=headers,

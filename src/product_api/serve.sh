@@ -24,5 +24,7 @@ case "$1" in
 esac
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
-exec uv run --project src/product_api --locked uvicorn \
+environment=()
+[[ ! -f .env ]] || environment=(--env-file .env)
+exec uv run --project src/product_api --locked "${environment[@]}" uvicorn \
     --app-dir src product_api.app:app --host 127.0.0.1 --workers 1 "${options[@]}"

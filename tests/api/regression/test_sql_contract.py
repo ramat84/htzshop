@@ -1,22 +1,28 @@
-import re
 import unittest
-from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from product_api.mariadb_repository import MariaDbProductRepository
+from product_api.settings import DatabaseSettings
 
 
-class SqlContractTests(unittest.TestCase):
-    def test_documented_statements_use_fixed_text_and_bound_parameters(self) -> None:
-        root: Path = Path(__file__).resolve().parents[3]
-        reference: str = (root / "docs/code/api.md").read_text(encoding="utf-8")
-        approved: str = (root / "docs/plans/llm/design/api.md").read_text(
-            encoding="utf-8"
-        )
-        pattern: str = r"```sql\n(.*?)\n```"
-        statements: list[str] = re.findall(pattern, reference, re.DOTALL)
-        self.assertEqual(len(statements), 2)
-        self.assertEqual(statements, re.findall(pattern, approved, re.DOTALL))
-        for statement in statements:
-            self.assertTrue(statement.startswith("SELECT id, name, price, image_url\n"))
-        self.assertEqual([statement.count("?") for statement in statements], [1, 3])
-        self.assertIn("MATCH(name) AGAINST (? IN NATURAL LANGUAGE MODE)", statements[1])
-        self.assertIn("Bind `(limit,)`", reference)
-        self.assertIn("Bind `(filtered_query, filtered_query, limit)`", reference)
+class SqlContractTests(unittest.IsolatedAsyncioTestCase):
+    async def test_query_and_limit_are_bound_to_a_prepared_statement(self) -> None:
+        with patch("product_api.mariadb_repository.MySQLConnection") as connect:
+            connection = connect.return_value
+            connection.connect = AsyncMock()
+            connection.shutdown = AsyncMock()
+            cursor = AsyncMock()
+            cursor.fetchall.return_value = []
+            connection.cursor = AsyncMock(return_value=cursor)
+            repository = MariaDbProductRepository(DatabaseSettings())
+
+            self.assertEqual(await repository.search("  קפה   Kettle Kettle", limit=7), ())
+
+        connection.cursor.assert_awaited_once_with(prepared=True)
+        statement, arguments = cursor.execute.await_args.args
+        self.assertEqual(statement.count("%s"), 3)
+        self.assertIn("JSON_TABLE", statement)
+        self.assertIn("LOCATE", statement)
+        self.assertNotIn("Kettle", statement)
+        self.assertEqual(arguments, ('["קפה", "Kettle"]', "קפה Kettle Kettle", 7))
+        connection.shutdown.assert_awaited_once()

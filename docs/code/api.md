@@ -8,9 +8,22 @@ From the repository root, run `./src/product_api/serve.sh <environment>` with ex
 | Integration | `./src/product_api/serve.sh integration` | `127.0.0.1:8001` | Runs without reload on a separate test port. |
 | Production | `./src/product_api/serve.sh production` | `127.0.0.1:8000` | Runs without reload or access logging, on loopback for a local reverse proxy. |
 
-All three modes serve the same six synthetic products using a single worker so admission limits apply to the entire process. In another terminal, check both endpoints. Use port 8001 for integration mode.
+All three modes use one worker and read the MariaDB catalog. Initialize the database and read-only account before running the API. [Database setup](db.md)
+
+The launcher loads the root `.env` via uv when present. Process environment values take precedence over values from that file.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `DB_HOST` | `127.0.0.1` | MariaDB TCP host. |
+| `DB_PORT` | `3306` | MariaDB TCP port. |
+| `DB_USER` | `htzshop_reader` | Account with SELECT on `htzshop.products`. |
+| `DB_PASSWORD` | Unset | Explicit password, preferred over the password file. |
+| `DB_PASSWORD_FILE` | Unset | Path to a UTF-8 file containing the reader password, with an optional trailing newline. |
+
+In another terminal, check the endpoints. Use port 8001 for integration mode. The search example requires matching catalog data.
 
 ```sh
+curl --fail http://127.0.0.1:8000/healthz
 curl --fail http://127.0.0.1:8000/api/products/random
 curl --fail -H 'Content-Type: application/json' \
   --data '{"q":"קומקום Kettle"}' http://127.0.0.1:8000/api/products/search
@@ -22,12 +35,15 @@ curl --fail -H 'Content-Type: application/json' \
 | --- | --- | --- |
 | `GET /api/products/random` | Empty body | Up to four distinct products sampled uniformly without replacement. The same sequence can recur. |
 | `POST /api/products/search` | UTF-8 JSON object with a single field `q`, either a string or an array of up to 20 strings | Up to ten matching products. |
+| `GET /healthz` | Empty body | Internal readiness probe. Returns `{"status":"ok"}` with 200 after a bounded read of the real table, even when empty. Read failure returns `{"status":"unavailable"}` with 503. |
 
 Use the exact paths shown. The routes have no URL parameters. For search, send `application/json` with optional `charset=utf-8`. Content encoding may be omitted or set to `identity`. If present, send one `Content-Length` header containing ASCII digits that match the byte count.
 
-Each search string accepts up to 256 decoded Unicode code points. The 4096-byte request body limit applies to the full JSON payload. Array entries are joined with a space and searched together in one lookup. An empty array or an input with no terms after filtering returns 404. It keeps letters as defined by Python's `str.isalpha()`, ASCII digits, and ASCII spaces, in their original order. The fixture splits the filtered value on ASCII spaces, discards empty terms and matches every term case-insensitively as a substring of the product name. Results are ordered by ascending ID.
+Each search string accepts up to 256 decoded Unicode code points. The 4096-byte request body limit applies to the full JSON payload. Array entries are joined with a space and searched together in one lookup. An empty array or an input with no terms after filtering returns 404. Filtering keeps letters as defined by Python's `str.isalpha()`, ASCII digits and ASCII spaces in their original order. The SQL search requires every distinct term to match as a literal substring in the name, description, brand, category, subcategory or attributes under `utf8mb4_unicode_ci`. Results rank a name equal to the normalized phrase first, names matching every term next, then matches across the other fields. Equal ranks are ordered by ascending ID.
 
-Dispatched calls return `application/json` with `Cache-Control: no-store`. The body contains `status_code`, matching the HTTP status, `status_text` and the `results` array. Each product has four fields: integer `id`, string `name`, integer `price`, and string `image_url`. Fixture prices are synthetic values, and fixture image URLs are copied verbatim from corresponding products in the catalog CSV. Errors return an empty array.
+Catalog responses return `application/json` with `Cache-Control: no-store`. The body contains `status_code`, matching the HTTP status, `status_text` and the `results` array. Each product has integer `id` and `price` and string `name` and `image_url`. The API displays up to 200 Unicode code points of the stored name and uses the string ID when that display name is blank. A blank stored image becomes `/product-image-placeholder`, which the shop displays using its placeholder treatment. Errors return an empty array.
+
+Internal search callers may send `X-HTZShop-Retrieval: 1` to receive `description` (up to 200 code points), `brand`, `category` and `subcategory` (up to 60 each), and `attributes` (up to 160). MariaDB searches the full stored fields.
 
 | HTTP | `status_text` | Condition |
 | --- | --- | --- |
@@ -46,7 +62,7 @@ A disconnected client may receive no response. Unmatched routes and methods use 
 
 ## Limits
 
-Each app instance starts with a 20-request budget and refills ten tokens per second. Admission checks the rate budget before checking the eight processing slots. A request consumes one token after it acquires a slot, including when later validation fails. Requests wait up to two seconds for the complete body. Search buffers up to 4096 bytes. The repository has 0.5 seconds to finish and must cooperate with cancellation and finish cleanup promptly.
+Each app instance starts with a 20-request budget and refills ten tokens per second. Catalog admission checks the rate budget before checking the eight processing slots. A catalog request consumes one token after it acquires a slot, including when later validation fails. Readiness uses the same slots without consuming a token. Requests wait up to two seconds for the complete body. Search buffers up to 4096 bytes. The repository has 0.5 seconds to finish and must cooperate with cancellation and finish cleanup promptly.
 
 `create_app(repository=..., limits=..., clock=...)` supports an isolated repository, limits and rate clock for local validation. A repository implements asynchronous `sample(limit=...)` and `search(query, limit=...)`, returning a tuple of up to the requested number of products with unique IDs. IDs and prices are integers. Names and image URLs are nonblank and encode as UTF-8. Names are limited to 200 Unicode code points and image URLs to 2048. Unexpected route failures and repository deadlines log the route and a fixed diagnostic category.
 
@@ -55,25 +71,4 @@ uv run --project src/product_api --locked python -m py_compile src/product_api/*
 PYTHONPATH=src uv run --project src/product_api --locked python -m unittest discover -s tests/api -v
 ```
 
-## Future MySQL prepared statements
-
-The MySQL 8.4 adapter will project `id`, `name`, `price`, and `image_url` from an InnoDB `products` table with a unique primary key, a nonnull `utf8mb4` name and a `FULLTEXT(name)` index. The adapter must use the driver's prepared-statement API and map the result to the API field constraints.
-
-```sql
-SELECT id, name, price, image_url
-FROM products
-ORDER BY RAND()
-LIMIT ?
-```
-
-Bind `(limit,)`, with the positive integer limit.
-
-```sql
-SELECT id, name, price, image_url
-FROM products
-WHERE MATCH(name) AGAINST (? IN NATURAL LANGUAGE MODE) > 0
-ORDER BY MATCH(name) AGAINST (? IN NATURAL LANGUAGE MODE) DESC, id ASC
-LIMIT ?
-```
-
-Bind `(filtered_query, filtered_query, limit)`, using `utf8mb4` for the two identical text arguments and an integer for the limit. The deployed adapter needs the same bounds and cancellation behavior. Check the query plans, collation and matching on the intended catalog during database integration.
+Each lookup opens and closes its own async MariaDB connection. The server statement limit defaults to 250 milliseconds, within the API's 500-millisecond repository deadline. The repository binds the phrase, JSON term list and response limit through prepared statements.

@@ -8,7 +8,7 @@ from starlette.types import Message, Scope
 
 from product_api.app import create_app
 from product_api.contracts import ApiLimits, Product
-from product_api.fixture import FixtureProductRepository
+from fixture import FixtureProductRepository
 
 
 def body_event(body: bytes = b"", *, more: bool = False) -> Message:
@@ -81,7 +81,7 @@ class BlockingRepository:
 class ResourceLimitsTest(unittest.IsolatedAsyncioTestCase):
     async def test_default_rate_bucket_refills_at_ten_per_second(self) -> None:
         now: float = 0.0
-        app: FastAPI = create_app(clock=lambda: now)
+        app: FastAPI = create_app(FixtureProductRepository(), clock=lambda: now)
         for request_number in range(1, 21):
             self.assertEqual(
                 await Request([body_event()]).run(app), 200,
@@ -101,7 +101,7 @@ class ResourceLimitsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await Request().run(app), 429)
 
     async def test_default_slots_reject_ninth_call_then_reopen(self) -> None:
-        app: FastAPI = create_app(clock=lambda: 0.0)
+        app: FastAPI = create_app(FixtureProductRepository(), clock=lambda: 0.0)
         occupants: list[Request] = [Request() for _ in range(8)]
         tasks: list[asyncio.Task[int]] = [
             asyncio.create_task(request.run(app)) for request in occupants
@@ -131,7 +131,7 @@ class ResourceLimitsTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def test_default_body_cap_accepts_exactly_4096_bytes(self) -> None:
-        app: FastAPI = create_app()
+        app: FastAPI = create_app(FixtureProductRepository())
         valid: bytes = b'{"q":"Kettle"}'
         request: Request = Request(
             [
@@ -143,7 +143,7 @@ class ResourceLimitsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await request.run(app), 200)
 
     async def test_default_body_cap_stops_reads_at_4097_bytes(self) -> None:
-        app: FastAPI = create_app()
+        app: FastAPI = create_app(FixtureProductRepository())
         request: Request = Request(
             [
                 body_event(b" " * 4096, more=True),
@@ -171,6 +171,7 @@ class ResourceLimitsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_incomplete_body_times_out_and_releases_slot(self) -> None:
         app: FastAPI = create_app(
+            FixtureProductRepository(),
             limits=ApiLimits(max_in_flight=1, body_timeout_seconds=0.05)
         )
         request: Request = Request([body_event(b"{", more=True)], search=True)

@@ -1,7 +1,7 @@
 import unittest
 
 from product_api.contracts import Product
-from product_api.fixture import FixtureProductRepository, SYNTHETIC_PRODUCTS
+from fixture import FixtureProductRepository, SYNTHETIC_PRODUCTS
 
 
 IMAGE_URL = "https://example.com/mug.jpg"

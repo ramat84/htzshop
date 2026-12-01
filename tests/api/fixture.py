@@ -1,6 +1,6 @@
 import random
 
-from .contracts import Product, validate_products
+from product_api.contracts import Product, validate_products
 
 
 SYNTHETIC_PRODUCTS: tuple[Product, ...] = (

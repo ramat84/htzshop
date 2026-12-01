@@ -14,10 +14,11 @@ from .contracts import (
     api_response,
     validate_products,
 )
-from .fixture import FixtureProductRepository
+from .mariadb_repository import MariaDbProductRepository
 from .query import decode_query, filter_query
 from .repository import ProductRepository
 from .request_guard import RepositoryTimeout, RequestGuard
+from .settings import load_settings
 
 
 LOGGER: logging.Logger = logging.getLogger(__name__)
@@ -29,10 +30,19 @@ def create_app(
     *,
     clock: Callable[[], float] = time.monotonic,
 ) -> FastAPI:
-    catalog: ProductRepository = (
-        FixtureProductRepository() if repository is None else repository
-    )
     settings: ApiLimits = ApiLimits() if limits is None else limits
+    catalog: ProductRepository
+    health_lookup: Callable[[], Awaitable[object]]
+    if repository is None:
+        database: MariaDbProductRepository = MariaDbProductRepository(
+            load_settings(),
+            repository_timeout_seconds=settings.repository_timeout_seconds,
+        )
+        catalog = database
+        health_lookup = database.check_health
+    else:
+        catalog = repository
+        health_lookup = partial(repository.sample, limit=1)
     guard: RequestGuard = RequestGuard(settings, clock)
     application: FastAPI = FastAPI(
         redirect_slashes=False,
@@ -66,7 +76,13 @@ def create_app(
                     )
                     validate_products(products, limit=limit)
                     if products:
-                        return api_response(200, products)
+                        include_metadata: bool = (
+                            search
+                            and request.headers.getlist("x-htzshop-retrieval") == ["1"]
+                        )
+                        return api_response(
+                            200, products, include_metadata=include_metadata
+                        )
                     return api_response(404)
                 except ApiRejection as rejection:
                     return api_response(
@@ -97,6 +113,17 @@ def create_app(
     @application.post("/api/products/search")
     async def search_products(request: Request) -> JSONResponse:
         return await handle_lookup(request, search=True)
+
+    @application.get("/healthz")
+    async def health(request: Request) -> JSONResponse:
+        headers: dict[str, str] = {"Cache-Control": "no-store"}
+        try:
+            async with guard.capacity():
+                await guard.read_body(request, search=False)
+                await guard.run_lookup(request, health_lookup)
+        except Exception:
+            return JSONResponse({"status": "unavailable"}, 503, headers=headers)
+        return JSONResponse({"status": "ok"}, headers=headers)
 
     return application
 

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import Request
 from starlette.types import Message
 
-from .contracts import ApiLimits, ApiRejection, ClientDisconnected, Product
+from .contracts import ApiLimits, ApiRejection, ClientDisconnected
 
 
 JSON_MEDIA_TYPE: re.Pattern[str] = re.compile(
@@ -47,10 +47,15 @@ class RequestGuard:
                 (1 - self._tokens) / self._limits.rate_per_second
             )
             raise ApiRejection(429, max(1, retry_after))
+        async with self.capacity():
+            self._tokens -= 1
+            yield
+
+    @asynccontextmanager
+    async def capacity(self) -> AsyncIterator[None]:
         if self._in_flight >= self._limits.max_in_flight:
             raise ApiRejection(503, 1)
 
-        self._tokens -= 1
         self._in_flight += 1
         try:
             yield
@@ -115,12 +120,12 @@ class RequestGuard:
             raise ApiRejection(400)
         return bytes(body)
 
-    async def run_lookup(
+    async def run_lookup[Result](
         self,
         request: Request,
-        lookup: Callable[[], Awaitable[tuple[Product, ...]]],
-    ) -> tuple[Product, ...]:
-        async def run_repository() -> tuple[Product, ...]:
+        lookup: Callable[[], Awaitable[Result]],
+    ) -> Result:
+        async def run_repository() -> Result:
             try:
                 return await lookup()
             except Exception:
@@ -132,12 +137,12 @@ class RequestGuard:
                 if event["type"] == "http.disconnect":
                     return
 
-        repository_task: asyncio.Task[tuple[Product, ...]]
+        repository_task: asyncio.Task[Result]
         repository_task = asyncio.create_task(run_repository())
         watcher_task: asyncio.Task[None]
         watcher_task = asyncio.create_task(watch_disconnect())
         try:
-            done: set[asyncio.Task[tuple[Product, ...]] | asyncio.Task[None]]
+            done: set[asyncio.Task[Result] | asyncio.Task[None]]
             done, _ = await asyncio.wait(
                 (repository_task, watcher_task),
                 timeout=self._limits.repository_timeout_seconds,
@@ -150,12 +155,12 @@ class RequestGuard:
                 return repository_task.result()
             raise RepositoryTimeout
         finally:
-            task: asyncio.Task[tuple[Product, ...]] | asyncio.Task[None]
+            task: asyncio.Task[Result] | asyncio.Task[None]
             for task in (repository_task, watcher_task):
                 if not task.done():
                     task.cancel()
             cleanup: asyncio.Future[
-                list[tuple[Product, ...] | None | BaseException]
+                list[Result | None | BaseException]
             ]
             cleanup = asyncio.gather(
                 repository_task, watcher_task, return_exceptions=True
