@@ -4,3 +4,4 @@
 docs/plans/cache
 secrets/
 .env
+__pycache__
