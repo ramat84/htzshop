@@ -17,6 +17,9 @@
 !src/routing/*.php
 !src/public/assets/app.css
 !src/public/assets/app.js
+!src/public/favicon.svg
+!src/public/favicon.ico
+!src/public/apple-touch-icon.png
 !src/public/uploads/
 !src/public/uploads/*.webp
 !src/product_api/*.py

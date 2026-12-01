@@ -122,6 +122,9 @@ function htzshopRenderHtml(int $statusCode, array $payload, string $method): voi
     };
 
     $cssHref = htzshopEscapeHtml($basePath . '/assets/app.css');
+    $faviconSvgHref = htzshopEscapeHtml($basePath . '/favicon.svg');
+    $faviconIcoHref = htzshopEscapeHtml($basePath . '/favicon.ico');
+    $touchIconHref = htzshopEscapeHtml($basePath . '/apple-touch-icon.png');
     $jsSrc = htzshopEscapeHtml($basePath . '/assets/app.js');
     $escapedTitle = htzshopEscapeHtml($title);
     $encodedPayload = json_encode(
@@ -135,6 +138,9 @@ function htzshopRenderHtml(int $statusCode, array $payload, string $method): voi
     echo '    <meta charset="utf-8">' . "\n";
     echo '    <meta name="viewport" content="width=device-width, initial-scale=1.0">' . "\n";
     echo '    <title>' . $escapedTitle . '</title>' . "\n";
+    echo '    <link rel="icon" href="' . $faviconIcoHref . '" sizes="32x32">' . "\n";
+    echo '    <link rel="icon" href="' . $faviconSvgHref . '" type="image/svg+xml" sizes="any">' . "\n";
+    echo '    <link rel="apple-touch-icon" href="' . $touchIconHref . '">' . "\n";
     echo '    <link rel="stylesheet" href="' . $cssHref . '">' . "\n";
     echo '</head>' . "\n";
     echo '<body>' . "\n";
