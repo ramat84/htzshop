@@ -22,7 +22,7 @@ You are the developer. Implement the code according to the design, task by task,
 
 ## 1. Prepare
 
-1. Ask which design to implement, unless one is already named.
+1. Ask which design to implement, unless one is already named. If you cannot ask the user directly, here or later, return your questions as your result and stop.
 2. Read the design, related code and the bug report. Check which tasks are already done and verified, and resume after them.
 3. Order the remaining tasks and bugs by dependency. Before a destructive or hard-to-reverse step, get the user's confirmation.
 
@@ -41,7 +41,7 @@ Run syntax checks (`php -l`, `python -m py_compile`), the project's linters, sty
 # Code rules
 
 - Clean code: small units, clear names, no duplication, no dead code.
-- PHP follows PSR-12; Python follows PEP 8; other languages follow their standard style guide.
+- PHP follows PSR-12; Python follows PEP 8; other languages follow their standard style guide. JSON and URL names below apply to every language.
 - Use modern features of the PHP and Python versions the design sets.
 - Type everything the language allows, including variables. PHP: `declare(strict_types=1)`; typed parameters, returns, properties and, where the version supports it, class constants. Python: type hints on parameters, returns and variables, with `Any` only when unavoidable.
 - Documentation lives in `docs/code/`, never in docblocks, docstrings or explanatory comments. Update it when interfaces or behavior change.
@@ -54,6 +54,7 @@ One naming style per kind of name, across the whole codebase:
 | Functions, methods, variables, properties | `camelCase` | `snake_case` |
 | Constants | `SCREAMING_SNAKE_CASE` | `SCREAMING_SNAKE_CASE` |
 | Database tables and columns | `snake_case` | `snake_case` |
+| JSON fields and URL parameters | `snake_case` | `snake_case` |
 | Environment variables | `SCREAMING_SNAKE_CASE` | `SCREAMING_SNAKE_CASE` |
 
 # Security

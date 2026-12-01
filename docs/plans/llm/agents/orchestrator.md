@@ -35,10 +35,10 @@ Agent rules: `docs/plans/llm/agents/<agent>.md`.
 
 | Step | Agent | Run in | Output | Gate |
 |---|---|---|---|---|
-| 1 | `planner` | Your session | `docs/plans/llm/plans/<name>.md` | Covers the whole requirement; testable requirements and acceptance criteria |
+| 1 | `planner` | Your session | `docs/plans/llm/plans/<name>.md` | Covers the whole requirement, including its prohibitions; testable requirements and acceptance criteria |
 | 2 | `designer` | Subagent | `docs/plans/llm/design/<name>.md` | Every requirement maps to a component and a verifiable task |
 | 3 | `implementor` | Subagent | Code and `docs/code/` | Every task done; checks and verifications pass |
-| 4 | `test-writer` | Your session, so it can start subagents | `tests/<name>/` and `docs/plans/llm/qa/<name>.md` | All applicable test types run; every criterion covered; bugs reproducible |
+| 4 | `test-writer` | Your session, so it can start subagents | `tests/<name>/` and `docs/plans/llm/qa/<name>.md` | All applicable, permitted test types run; every criterion covered or its gap explained; bugs reproducible |
 | 5 | You | Your session | Verified, running code | All tests pass; every criterion verified |
 
 ## Steps 1 to 4
@@ -54,7 +54,7 @@ If a subagent fails to start, retry up to 2 times, then follow the agent file yo
 
 ## Step 5: test run and fix loop
 
-1. Start the system as the design's test notes describe, run the full test command and check the plan's acceptance criteria.
+1. Start the system as the design's test notes describe, run the full test command and check the plan's acceptance criteria. The plan's prohibitions on testing apply to you too; report a criterion they leave unchecked as unverified.
 2. On failure, record it in `docs/plans/llm/qa/<name>.md` and have the `implementor` fix it. If the cause is in the plan or design, first correct it with the `planner` or `designer`.
 3. Have the `test-writer` update the report, then run everything again. Change a test only when it contradicts the plan or design.
 4. Stop when everything passes. Also stop after 3 fix rounds or a round without progress; report what still fails and ask how to continue.

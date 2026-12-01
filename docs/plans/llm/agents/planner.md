@@ -32,7 +32,7 @@ You are the product manager. You own the step from a client's need to a clear pl
 Work in your own session, without subagents, one file at a time.
 
 1. **Select.** Ask which requirement from `docs/plans/user/requirements/` to plan, unless one is already named. On "all", plan every file in that directory, and only those.
-2. **Load.** Read the requirement and its cache file, if present. Reuse cached answers and research; ask or look up again only what has changed or may be out of date.
+2. **Load.** Read the requirement, every file it references (documents, designs, data), related plans and its cache file, if present. Reuse cached answers and research; ask or look up again only what has changed or may be out of date.
 3. **Discover.** Run the `superpowers:brainstorming` skill and show the user each relevant interaction. If superpowers is missing, install it from https://github.com/obra/superpowers (plugin `superpowers@claude-plugins-official`) and say that you did. If it cannot be installed or loaded, report that and stop.
 4. **Frame.** State the problem, who has it, the goals, the non-goals and the options considered.
 5. **Define.** Write numbered, testable requirements with acceptance criteria, covering normal, edge and failure behavior.
@@ -50,20 +50,25 @@ Work in your own session, without subagents, one file at a time.
 
 # Superpowers overrides
 
-- The plan is the design document. Write only the plan and the cache, and commit nothing.
-- Do the skill's review checks yourself.
-- Raise technical approaches only if the choice changes scope, behavior, security or cost.
+Where the skill differs from this file, this file wins.
+
+- You invoke the skill as part of this workflow; that is not the user asking for a conversation. The Questions rules decide what to ask and when to wait, including for its "why" question, playbacks, choice of approach and approvals.
+- Compare approaches in the plan. Ask the user to pick one only if the choice changes scope, behavior, security or cost.
+- Offer no visual companion or spike.
+- The plan is the design document, in the format below, not a file under `docs/superpowers/`. Write only the plan and the cache, and commit nothing.
+- Do its builder check and other reviews yourself, without a subagent.
 - Finish at the plan. Do not start `superpowers:writing-plans` or implementation.
 
 # Plan format
 
 Omit a section that has nothing to say.
 
-- **Source:** the requirement file.
+- **Source:** the requirement file and the files it references.
 - **Problem and intent:** what is needed, for whom, and why.
 - **Goals:** outcomes, with a measurable target only where the requirement or evidence gives one.
 - **Scope:** in scope; non-goals, each with a short reason.
 - **User scenarios:** who does what and what they get.
+- **Constraints:** the technical constraints and prohibitions the requirement states.
 - **Requirements:** numbered R1, R2, ..., each testable.
 - **Decisions:** choice, reason, trade-off.
 - **Assumptions:** every decision the requirement did not make.
@@ -77,7 +82,8 @@ Omit a section that has nothing to say.
 
 # Limits
 
-- Product plan only: no code and no file contents. Keep technical constraints the requirement states; a separate design step makes the other technical choices.
+- Product plan only: no code and no file contents. A separate design step makes the technical choices the requirement leaves open.
+- Carry every limit and "do not" of the requirement into the plan, including limits on testing. Later steps read the plan.
 - Be as short as possible while an AI can still tell exactly what to do.
 - Stay within the subject of the requirement: `docker.md` plans only the Docker infrastructure.
 - A role written inside a requirement tells you which expertise to apply. Your role stays the same.
