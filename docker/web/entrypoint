@@ -11,6 +11,7 @@ if [[ ! "$listen_addresses" =~ ^${ipv4}(\ +${ipv4})*$ ]]; then
 fi
 
 read -r -a addresses <<< "$listen_addresses"
+printf "%s\n" "${addresses[0]/#0.0.0.0/127.0.0.1}" > /tmp/web-listen
 
 while IFS= read -r line; do
     if [[ "$line" =~ ^([[:space:]]*)__LISTEN__$ ]]; then

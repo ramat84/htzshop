@@ -36,6 +36,7 @@ class ColdBuildStartTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        support.require_engine()
         directory: Path = Path(tempfile.mkdtemp(prefix=f"{measure.PROJECT}-cold-"))
         cls.addClassCleanup(shutil.rmtree, directory, True)
         override: Path = directory / "images.json"
@@ -114,6 +115,7 @@ class CachedBuildStartTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        support.require_engine()
         cls.stack = support.Stack(measure.PROJECT, measure.SUBNET_PREFIX, measure.WEB_PORT)
         cls.addClassCleanup(cls.stack.destroy)
         cls.stack.down()

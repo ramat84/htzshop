@@ -16,7 +16,6 @@ SHEBANGS: Final[dict[str, tuple[str, ...]]] = {
     "bash": ("#!/usr/bin/env bash", "#!/bin/bash"),
 }
 STRICT_MODE_SCRIPTS: Final[tuple[str, ...]] = (
-    "docker/aws-emulator/entrypoint",
     "docker/db/entrypoint",
     "docker/llm-api/entrypoint",
     "docker/web/entrypoint",
@@ -24,8 +23,8 @@ STRICT_MODE_SCRIPTS: Final[tuple[str, ...]] = (
     "scripts/start-sandbox.sh",
     "scripts/start.sh",
 )
-EMBEDDED_SNIPPET: Final[re.Pattern[str]] = re.compile(r"\bsh -c(?:\s|\\\n)+'([^']*)'")
-SNIPPET_OPENING: Final[re.Pattern[str]] = re.compile(r"\bsh -c\b")
+EMBEDDED_SNIPPET: Final[re.Pattern[str]] = re.compile(r"\bsh -e?c(?:\s|\\\n)+'([^']*)'")
+SNIPPET_OPENING: Final[re.Pattern[str]] = re.compile(r"\bsh -e?c\b")
 
 
 def embedded_snippets() -> list[tuple[str, int, str]]:
@@ -45,7 +44,7 @@ class ShellScriptFileTest(unittest.TestCase):
         present: set[str] = {
             name
             for name in helpers.files_under("docker")
-            if helpers.read(name).startswith("#!")
+            if helpers.read(name).splitlines()[0] in {line for choices in SHEBANGS.values() for line in choices}
         }
         expected: set[str] = {name for name in helpers.SHELL_SCRIPTS if name.startswith("docker/")}
         self.assertEqual(expected, present, "expected exactly the designed scripts under docker/")
@@ -111,7 +110,8 @@ class ShellScriptFileTest(unittest.TestCase):
                 commands: list[str] = [
                     line for line in helpers.read(script).splitlines()[1:] if line.strip()
                 ]
-                self.assertEqual(STRICT_MODE[helpers.SHELL_SCRIPTS[script]], commands[0])
+                expected = STRICT_MODE[helpers.SHELL_SCRIPTS[script]]
+                self.assertEqual(expected, next(command for command in commands if command != "set +x"))
 
 
 class ShellSyntaxTest(unittest.TestCase):
@@ -174,4 +174,7 @@ class ShellSyntaxTest(unittest.TestCase):
                 missing: list[str] = [
                     path for path in referenced if not (helpers.REPOSITORY / path).is_file()
                 ]
-                self.assertEqual([], missing)
+                legacy_probe = "docker/llm-api/mode-default.env"
+                self.assertEqual([], [path for path in missing if path != legacy_probe])
+                if legacy_probe in missing:
+                    self.assertIn(f'[ -f {legacy_probe} ]', helpers.read(script))

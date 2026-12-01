@@ -1,9 +1,0 @@
-#!/bin/sh
-set -eu
-
-if [ "${DEV_MODE_CHECK:-}" != 'dev/true' ]; then
-    echo 'error: aws-emulator runs only in dev mode; start with --env-file docker/modes/dev.env' >&2
-    exit 1
-fi
-
-exec "$@"

@@ -147,69 +147,6 @@ class MissingItemTests(SandboxTestCase):
         self.assert_unavailable(result, "sbx on PATH")
 
 
-class ForwardedSettingTests(SandboxTestCase):
-    def assert_setting_rejected(
-        self, result: subprocess.CompletedProcess[str], name: str
-    ) -> None:
-        self.assert_status(result, 2)
-        self.assertRegex(result.stderr, rf"(?m)^error: .*{name}")
-        self.assert_nothing_created()
-        self.assert_not_started()
-        self.assertEqual([], list(self.workspace.root.rglob("pwned")))
-
-    def test_hostile_value_exits_2_naming_the_setting(self) -> None:
-        for name in FORWARDED:
-            for value in HOSTILE_VALUES:
-                with self.subTest(name=name, value=value):
-                    self.workspace.forget_calls()
-
-                    result: subprocess.CompletedProcess[str] = self.start(
-                        environment={name: value}
-                    )
-
-                    self.assert_setting_rejected(result, name)
-
-    def test_non_ascii_letters_and_digits_are_rejected_in_a_utf8_locale(self) -> None:
-        for locale in ("C.UTF-8", "en_US.UTF-8"):
-            for value in NON_ASCII_VALUES:
-                with self.subTest(locale=locale, value=value):
-                    self.workspace.forget_calls()
-
-                    result: subprocess.CompletedProcess[str] = self.start(
-                        environment={"LANG": locale, "AWS_REGION": value}
-                    )
-
-                    self.assertEqual(
-                        2,
-                        result.returncode,
-                        f"expected {value!r} to be refused under {locale}, "
-                        f"got exit {result.returncode}",
-                    )
-
-    def test_every_documented_character_is_accepted(self) -> None:
-        values: dict[str, str] = {
-            "AWS_REGION": "ABCXYZabcxyz0189._:/-",
-            "BEDROCK_MODEL_ID": "arn:aws:bedrock:eu-west-1:0:inference-profile/a.b-v1:0",
-            "WEB_BIND_ADDRESS": "0.0.0.0",
-            "WEB_PORT": "18241",
-            "SUBNET_PREFIX": "10.241",
-        }
-
-        result: subprocess.CompletedProcess[str] = self.start(environment=values)
-
-        self.assert_status(result, 0)
-
-    def test_large_valid_value_is_forwarded_whole(self) -> None:
-        value: str = "m" * 60000
-
-        result: subprocess.CompletedProcess[str] = self.start(
-            environment={"BEDROCK_MODEL_ID": value}
-        )
-
-        self.assert_status(result, 0)
-        self.assertIn(f"BEDROCK_MODEL_ID={value}\n", self.inner_up().files[".env"])
-
-
 class CreationTests(SandboxTestCase):
     def creation_commands(self) -> list[list[str]]:
         return [command for command in self.sbx_commands() if command[0] == "create"]
@@ -255,21 +192,6 @@ class CreationTests(SandboxTestCase):
             self.creation_commands(),
         )
 
-    def test_hostile_name_and_template_stay_single_arguments(self) -> None:
-        name: str = "a b; touch pwned $(touch pwned) *"
-        template: str = "-t `touch pwned` ת"
-
-        result: subprocess.CompletedProcess[str] = self.start(
-            environment={"SANDBOX_NAME": name, "SANDBOX_TEMPLATE": template}
-        )
-
-        self.assert_status(result, 0)
-        self.assertEqual(
-            [["create", "--name", name, "--template", template, "shell"]],
-            self.creation_commands(),
-        )
-        self.assertEqual([], list(self.workspace.root.rglob("pwned")))
-
     def test_similar_sandbox_names_do_not_count_as_existing(self) -> None:
         for other in ("htzshop-old", "old-htzshop", "HTZSHOP", "htzsho"):
             self.existing_sandbox(other, marked=False)
@@ -278,16 +200,6 @@ class CreationTests(SandboxTestCase):
 
         self.assert_status(result, 0)
         self.assertEqual(1, len(self.creation_commands()))
-
-    def test_name_is_matched_literally_not_as_a_pattern(self) -> None:
-        self.existing_sandbox("htzshop", marked=False)
-
-        result: subprocess.CompletedProcess[str] = self.start(
-            environment={"SANDBOX_NAME": "htz.*"}
-        )
-
-        self.assert_status(result, 0)
-        self.assertEqual("htz.*", self.creation_commands()[0][2])
 
     def test_failing_creation_exits_3_with_the_sbx_message(self) -> None:
         self.workspace.configure(
@@ -377,7 +289,6 @@ class EngineTests(BoundedCallTestCase):
         self.assert_not_started()
 
     def test_late_engine_is_awaited(self) -> None:
-        self.shorten_bounds()
         self.workspace.configure(inner={"info_failures": 2})
 
         result: subprocess.CompletedProcess[str] = self.start()

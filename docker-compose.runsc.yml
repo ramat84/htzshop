@@ -1,0 +1,22 @@
+services:
+  db:
+    runtime: runsc
+  web:
+    runtime: runsc
+    extra_hosts:
+      llm-api: "${SUBNET_PREFIX:-10.213}.2.11"
+  website-api:
+    runtime: runsc
+    extra_hosts:
+      db: "${SUBNET_PREFIX:-10.213}.6.13"
+  llm-api:
+    runtime: runsc
+    extra_hosts:
+      website-api: "${SUBNET_PREFIX:-10.213}.5.12"
+    volumes:
+      - type: bind
+        source: ${LLM_API_RESOLV_CONF:-./docker/llm-api/resolv.conf}
+        target: /etc/resolv.conf
+        read_only: true
+        bind:
+          create_host_path: false

@@ -14,12 +14,25 @@ from typing import Any, Final
 REPOSITORY: Final[Path] = Path(__file__).resolve().parents[2]
 DEV_ENV_FILE: Final[str] = "docker/modes/dev.env"
 SERVICES: Final[tuple[str, ...]] = ("db", "web", "website-api", "llm-api")
-DEV_SERVICES: Final[tuple[str, ...]] = (*SERVICES, "aws-emulator")
+DEV_SERVICES: Final[tuple[str, ...]] = SERVICES
 SETTING_NAMES: Final[tuple[str, ...]] = (
-    "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_MODEL",
+    "CATALOG_DIR",
+    "CATALOG_FILENAME",
+    "DB_ROOT_PASSWORD",
+    "DB_PASSWORD",
+    "HTZSHOP_BASE_PATH",
+    "LLM_PROVIDER",
+    "OPENAI_COMPATIBLE_API_KEY",
+    "OPENAI_COMPATIBLE_BASE_URL",
+    "OPENAI_COMPATIBLE_MODEL",
+    "WEB_API_BASE_URL",
+    "LLM_API_BASE_URL",
     "AWS_REGION",
     "BEDROCK_MODEL_ID",
     "COMPOSE_FILE",
+    "COMPOSE_ENV_FILES",
     "COMPOSE_PROFILES",
     "COMPOSE_PROJECT_NAME",
     "CONTAINER_RUNTIME",
@@ -80,8 +93,11 @@ def engine_runtimes() -> frozenset[str]:
     return frozenset(json.loads(result.stdout))
 
 
-def default_test_runtime() -> str:
-    return "runsc" if "runsc" in engine_runtimes() else "runc"
+def require_engine() -> None:
+    import unittest
+
+    if run(["docker", "info", "--format", "{{.ServerVersion}}"]).returncode != 0:
+        raise unittest.SkipTest("local Docker Engine is unavailable")
 
 
 class Stack:
@@ -97,9 +113,10 @@ class Stack:
     ) -> None:
         self.project: str = project
         self.dev: bool = dev
-        self.runtime: str = runtime or default_test_runtime()
+        self.runtime: str = runtime or "runc"
         self.secrets_directory: Path = Path(tempfile.mkdtemp(prefix=f"{project}-secrets-"))
         self.secrets_directory.chmod(0o700)
+        (self.secrets_directory / "test.env").touch()
         self.secret: str = secrets.token_hex(32)
         secret_file: Path = self.secrets_directory / "db_root_password"
         secret_file.write_text(self.secret, encoding="ascii")
@@ -125,7 +142,12 @@ class Stack:
         check: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         use_dev: bool = self.dev if dev is None else dev
-        mode: list[str] = ["--env-file", DEV_ENV_FILE] if use_dev else []
+        # An explicit empty environment file keeps checkout credentials out of tests.
+        mode: list[str] = ["--env-file", str(self.secrets_directory / "test.env")]
+        if self.runtime == "runsc":
+            mode += ["-f", "docker-compose.yml", "-f", "docker-compose.runsc.yml"]
+        if use_dev:
+            mode += ["--env-file", DEV_ENV_FILE]
         return run(
             ["docker", "compose", *mode, *arguments],
             environment=clean_environment(self.settings),

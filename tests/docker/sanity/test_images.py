@@ -1,250 +1,75 @@
 from __future__ import annotations
 
-import gzip
-import importlib
-import json
-import subprocess
-import tarfile
 import unittest
-from collections.abc import Callable
-from subprocess import CompletedProcess
-from typing import IO, Any, Final
+import uuid
 
 import support
-from sanity import harness
-
-CHUNK_SIZE: Final[int] = 1024 * 1024
-SECOND: Final[int] = 1_000_000_000
-GZIP_MAGIC: Final[bytes] = b"\x1f\x8b"
-ZSTD_MAGIC: Final[bytes] = b"\x28\xb5\x2f\xfd"
-
-stack: harness.CheckoutStack
-images: dict[str, str]
 
 
-def setUpModule() -> None:
-    global stack, images
-    stack = harness.CheckoutStack()
-    unittest.addModuleCleanup(stack.destroy)
-    stack.create_secret()
-    built: CompletedProcess[str] = stack.compose("build", timeout=900)
-    if built.returncode != 0:
-        message: str = f"expected the build to succeed:\n{built.stderr[-4000:]}"
-        raise AssertionError(message.replace(stack.secret, "<secret>"))
-    images = harness.image_names(stack)
+class RuntimeImagesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        support.require_engine()
+        cls.stack = support.Stack(f"htzt-images-{uuid.uuid4().hex[:8]}", "10.246", 18246, dev=False)
+        cls.addClassCleanup(cls.stack.destroy)
+        cls.stack.up()
 
-
-def inspect_image(service: str) -> dict[str, Any]:
-    result: CompletedProcess[str] = support.run(
-        ["docker", "image", "inspect", images[service]], check=True
-    )
-    details: dict[str, Any] = json.loads(result.stdout)[0]
-    return details
-
-
-def list_in_image(service: str, directory: str) -> CompletedProcess[str]:
-    name: str = f"{stack.project}-image-{service}"
-    unittest.addModuleCleanup(support.run, ["docker", "rm", "--force", name])
-    return support.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--name",
-            name,
-            "--runtime",
-            stack.runtime,
-            "--network",
-            "none",
-            "--read-only",
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges:true",
-            "--entrypoint",
-            "find",
-            images[service],
-            directory,
-            "-mindepth",
-            "1",
-        ]
-    )
-
-
-def contains(stream: IO[bytes], needles: dict[str, bytes]) -> tuple[set[str], int]:
-    found: set[str] = set()
-    longest: int = max(len(needle) for needle in needles.values())
-    tail: bytes = b""
-    total: int = 0
-    while chunk := stream.read(CHUNK_SIZE):
-        window: bytes = tail + chunk
-        found.update(label for label, needle in needles.items() if needle in window)
-        tail = window[-longest:]
-        total += len(chunk)
-    return found, total
-
-
-class Replayed:
-    def __init__(self, head: bytes, rest: IO[bytes]) -> None:
-        self.head: bytes = head
-        self.rest: IO[bytes] = rest
-
-    def read(self, size: int = -1) -> bytes:
-        if not self.head:
-            return self.rest.read(size)
-        if size < 0:
-            data: bytes = self.head + self.rest.read()
-            self.head = b""
-            return data
-        taken: bytes = self.head[:size]
-        self.head = self.head[size:]
-        return taken
-
-
-def decompressed(member: IO[bytes]) -> Any:
-    head: bytes = member.read(4)
-    source: Replayed = Replayed(head, member)
-    if head.startswith(GZIP_MAGIC):
-        return gzip.GzipFile(fileobj=source, mode="rb")
-    if head == ZSTD_MAGIC:
-        opener: Callable[..., Any] = importlib.import_module("compression.zstd").ZstdFile
-        return opener(source, mode="rb")
-    return source
-
-
-def search_export(image: str, needles: dict[str, bytes]) -> tuple[set[str], int]:
-    found: set[str] = set()
-    total: int = 0
-    with subprocess.Popen(
-        ["docker", "image", "save", image],
-        env=support.clean_environment(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    ) as export:
-        assert export.stdout is not None
-        with tarfile.open(fileobj=export.stdout, mode="r|") as archive:
-            for member in archive:
-                content: IO[bytes] | None = (
-                    archive.extractfile(member) if member.isfile() else None
-                )
-                if content is None:
-                    continue
-                labels, size = contains(decompressed(content), needles)
-                found.update(labels)
-                total += size
-        export.stdout.read()
-    if export.returncode != 0:
-        raise AssertionError(
-            f"expected docker image save of {image} to exit 0, got {export.returncode}"
-        )
-    return found, total
-
-
-class ImageDirectoryTest(unittest.TestCase):
-    def assert_listing(self, service: str, directory: str, expected: list[str]) -> None:
-        result: CompletedProcess[str] = list_in_image(service, directory)
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        self.assertEqual(result.stdout.split(), expected)
-
-    def test_web_image_holds_only_an_empty_web_directory(self) -> None:
-        self.assert_listing("web", "/srv/app", ["/srv/app/public"])
-
-    def test_other_images_have_an_empty_code_directory(self) -> None:
-        for service in ("db", "website-api", "llm-api", "aws-emulator"):
-            with self.subTest(service=service):
-                self.assert_listing(service, "/srv/app", [])
-
-    def test_db_image_has_an_empty_database_init_directory(self) -> None:
-        self.assert_listing("db", "/docker-entrypoint-initdb.d", [])
-
-
-class ImageConfigurationTest(unittest.TestCase):
-    def test_image_health_check_reads_only_process_or_listen_state(self) -> None:
-        for service, (command, start_period) in harness.HEALTH_CHECKS.items():
-            with self.subTest(service=service):
-                check: dict[str, Any] = inspect_image(service)["Config"]["Healthcheck"]
-                self.assertEqual(check["Test"], ["CMD-SHELL", command])
-                self.assertEqual(check["Interval"], 5 * SECOND)
-                self.assertEqual(check["Timeout"], 3 * SECOND)
-                self.assertEqual(check["StartPeriod"], start_period * SECOND)
-                self.assertEqual(check["Retries"], 12)
-
-    def test_listen_check_script_opens_no_connection_and_sends_no_query(self) -> None:
-        name: str = f"{stack.project}-image-script"
-        unittest.addModuleCleanup(support.run, ["docker", "rm", "--force", name])
-        for service in ("web", "db", "aws-emulator"):
-            with self.subTest(service=service):
-                script: str = support.run(
-                    [
-                        "docker",
-                        "run",
-                        "--rm",
-                        "--name",
-                        name,
-                        "--runtime",
-                        stack.runtime,
-                        "--network",
-                        "none",
-                        "--entrypoint",
-                        "cat",
-                        images[service],
-                        "/usr/local/bin/check-listening",
-                    ],
-                    check=True,
-                ).stdout
-                self.assertIn("/proc/net/tcp", script)
-                self.assertNotRegex(
-                    script,
-                    r"/dev/(tcp|udp)|\b(nc|curl|wget|mariadb|mysql|mysqladmin|php|"
-                    r"python|healthcheck\.sh)\b",
-                )
-
-    def test_db_image_environment_restricts_root_to_local(self) -> None:
-        environment: dict[str, str] = dict(
-            entry.split("=", 1) for entry in inspect_image("db")["Config"]["Env"]
-        )
-        self.assertEqual(environment.get("MARIADB_ROOT_HOST"), "localhost")
-        forbidden: list[str] = sorted(
-            name
-            for name in environment
-            if name.startswith(("MARIADB_", "MYSQL_"))
-            and name.endswith(("PASSWORD", "_USER", "_DATABASE", "PASSWORD_HASH"))
-        )
-        self.assertEqual(forbidden, [])
-
-
-class ImageSecretTest(unittest.TestCase):
-    def test_secret_file_sits_inside_the_build_context_directory(self) -> None:
-        secret_file: str = "secrets/db_root_password"
-        self.assertTrue((stack.checkout / secret_file).is_file())
-
-    def test_image_history_does_not_contain_the_secret(self) -> None:
-        sources: list[tuple[str, str]] = []
-        for service, image in images.items():
-            history: str = support.run(
-                ["docker", "history", "--no-trunc", "--format", "{{json .}}", image],
-                check=True,
-            ).stdout
-            self.assertIn("CreatedBy", history)
-            sources.append((f"history of {service}", history))
-            details: str = json.dumps(inspect_image(service))
-            sources.append((f"inspect of {service}", details))
-        self.assertEqual(harness.leaking_sources(stack.secret, sources), [])
-
-    def test_image_export_does_not_contain_the_secret(self) -> None:
-        marker: bytes = (
-            support.REPOSITORY / "docker/common/check-listening"
-        ).read_bytes()
-        needles: dict[str, bytes] = {
-            "secret": stack.secret.encode("ascii"),
-            "known file": marker,
+    def test_each_image_contains_actual_runtime_files(self) -> None:
+        paths = {
+            "db": ("/srv/app/migration/products.sql", "/srv/app/scripts/csv_importer_client.sh"),
+            "website-api": ("/srv/app/product_api/app.py",),
+            "llm-api": ("/srv/app/llm_api/app.py",),
+            "web": ("/srv/app/index.php", "/srv/app/public/assets/app.js"),
         }
-        for service, image in images.items():
+        for name, files in paths.items():
+            for file in files:
+                with self.subTest(service=name, file=file):
+                    result = self.stack.execute(name, "test", "-r", file)
+                    self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_secret_is_absent_from_service_logs_arguments_and_image_history(self) -> None:
+        secret = self.stack.secret
+        self.assertTrue(secret)
+        for name in self.stack.services:
+            with self.subTest(service=name):
+                details = self.stack.inspect(name)
+                image = details["Config"]["Image"]
+                for result in (
+                    self.stack.compose("logs", "--no-color", name, check=True),
+                    support.run(["docker", "top", self.stack.container_id(name), "-eo", "pid,args"], check=True),
+                    support.run(["docker", "image", "history", "--no-trunc", image], check=True),
+                ):
+                    self.assertFalse(secret in result.stdout + result.stderr, f"credential present for {name}")
+                self.assertFalse(any(secret in item for item in details["Config"]["Env"]))
+
+    def test_runtime_images_exclude_checkout_secrets_catalogs_and_fixtures(self) -> None:
+        for name in self.stack.services:
+            with self.subTest(service=name):
+                result = self.stack.execute(name, "sh", "-c",
+                    "test ! -e /srv/app/.env && test ! -e /srv/app/secrets "
+                    "&& test ! -e /srv/app/migration/catalog_no_prices.csv "
+                    "&& test ! -e /srv/app/scripts/csv_importer.py "
+                    "&& test ! -e /srv/app/product_api/fixture.py")
+                self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_images_use_pinned_runtime_versions(self) -> None:
+        cases = {
+            "web": (("php", "-v"), "PHP 8.5.13"),
+            "website-api": (("python", "--version"), "Python 3.14.10"),
+            "llm-api": (("python", "--version"), "Python 3.14.10"),
+            "db": (("mariadbd", "--version"), "12.3.4-MariaDB"),
+        }
+        for service, (command, version) in cases.items():
             with self.subTest(service=service):
-                found, size = search_export(image, needles)
-                self.assertGreater(size, CHUNK_SIZE, "expected layer content")
-                self.assertEqual(
-                    sorted(found),
-                    ["known file"],
-                    f"expected only the known file in the export of {service}",
-                )
+                result = self.stack.execute(service, *command)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn(version, result.stdout)
+
+    def test_nginx_and_php_fpm_check_running_configuration(self) -> None:
+        for command in (
+            ("nginx", "-t", "-c", "/tmp/nginx.conf"),
+            ("php-fpm", "-t", "--fpm-config", "/etc/web/php-fpm.conf"),
+        ):
+            with self.subTest(command=command):
+                result = self.stack.execute("web", *command)
+                self.assertEqual(0, result.returncode, result.stderr)

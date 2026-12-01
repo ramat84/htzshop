@@ -3,14 +3,6 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-default_template='docker.io/sbx/shell-docker-image@sha256:971ede1d6836965d8f852ab235e1b6cde766984e70a740c150dfce9d4bb91b38'
-
-sandbox_name="${SANDBOX_NAME:-htzshop}"
-sandbox_template="${SANDBOX_TEMPLATE:-$default_template}"
-web_port="${WEB_PORT:-8080}"
-web_bind_address="${WEB_BIND_ADDRESS:-127.0.0.1}"
-secret_file="${SECRETS_DIR:-./secrets}/db_root_password"
-
 fail() {
     local status="$1"
     shift
@@ -98,14 +90,6 @@ check_prerequisites() {
     fi
 }
 
-check_forwarded_settings() {
-    local LC_ALL=C name
-    for name in WEB_PORT WEB_BIND_ADDRESS SUBNET_PREFIX AWS_REGION BEDROCK_MODEL_ID; do
-        [[ "${!name:-}" =~ ^[A-Za-z0-9._:/-]*$ ]] \
-            || fail 2 "invalid setting ${name}: only letters, digits and . _ : / - are allowed"
-    done
-}
-
 create_sandbox() {
     local output
     if ! output="$(sbx --no-input create --name "$sandbox_name" --template "$sandbox_template" shell 2>&1)"; then
@@ -155,41 +139,103 @@ check_versions() {
 }
 
 stop_previous_stack() {
-    in_sandbox sh -c '
+    bounded 60 sbx --no-input exec "$sandbox_name" sh -c '
         [ -f "$HOME/htzshop/docker-compose.yml" ] || exit 0
         cd "$HOME/htzshop" || exit 1
         if [ -f .env ]; then set -- --env-file .env; fi
-        COMPOSE_PROFILES=dev exec docker compose "$@" --env-file docker/modes/dev.env down --remove-orphans
+        if [ -f docker/llm-api/mode-default.env ]; then
+            export COMPOSE_PROFILES=dev
+            set -- "$@" --env-file docker/modes/dev.env
+        fi
+        exec docker compose "$@" down --remove-orphans
     ' || fail 1 'docker compose down failed inside the sandbox'
 }
 
 copy_project() {
-    tar -cf - Dockerfile docker-compose.yml .dockerignore docker \
-        | pipe_into_sandbox sh -c \
-            'rm -rf "${HOME:?}/htzshop" && mkdir -p "$HOME/htzshop" && tar -xf - -C "$HOME/htzshop"' \
-        || fail 1 'could not copy the project into the sandbox'
+    local path matches=() files=()
+    while IFS= read -r path; do
+        [[ "$path" == '!'* ]] || continue
+        mapfile -t matches < <(compgen -G "${path:1}")
+        for path in "${matches[@]}"; do
+            [[ "$path" == src/product_api/fixture.py || -L "$path" || ! -f "$path" ]] || files+=("$path")
+        done
+    done < .dockerignore
+    tar -cf - Dockerfile docker-compose.yml docker/modes/dev.env .dockerignore \
+        scripts/csv_importer.sh scripts/csv_importer.py "${files[@]}" \
+        | pipe_into_sandbox sh -c '
+            umask 077
+            rm -rf "${HOME:?}/htzshop" && mkdir -p "$HOME/htzshop" && tar -xf - -C "$HOME/htzshop"
+        ' || fail 1 'could not copy the project into the sandbox'
 }
 
-copy_secret() {
-    pipe_into_sandbox sh -c '
-        cd "$HOME/htzshop" && mkdir -p secrets && chmod 0700 secrets \
-            && (umask 077 && cat > secrets/db_root_password) && chmod 0444 secrets/db_root_password
-    ' < "$secret_file" || fail 1 'could not copy the secret into the sandbox'
+copy_root_credential() {
+    local source="$1"
+    [[ -f "$source" && -r "$source" ]] || return 0
+    pipe_into_sandbox sh -ec '
+        umask 077
+        cd "$HOME/htzshop" && mkdir -p secrets && cat > secrets/db_root_password
+    ' < "$source" || fail 1 'could not copy the root credential into the sandbox'
 }
 
-sandbox_settings() {
-    local name
-    printf '%s\n' CONTAINER_RUNTIME=runc WEB_BIND_ADDRESS=0.0.0.0 SECRETS_DIR=./secrets
-    for name in WEB_PORT SUBNET_PREFIX AWS_REGION BEDROCK_MODEL_ID; do
-        if [[ -n "${!name:-}" ]]; then
-            printf '%s=%s\n' "$name" "${!name}"
-        fi
-    done
+sandbox_configuration() {
+    python3 -c '
+import json
+import re
+import sys
+
+config = json.load(sys.stdin)
+settings, services = config["x-settings"], config["services"]
+db, web, llm = (services[name] for name in ("db", "web", "llm-api"))
+binds = {
+    mount["target"]: mount["source"].replace("$$", "$")
+    for mount in db["volumes"] if mount["type"] == "bind"
+}
+port = web["ports"][0]
+name, template = settings["sandbox_name"], settings["sandbox_template"]
+host_settings = {
+    "SANDBOX_NAME": name,
+    "SANDBOX_TEMPLATE": template,
+    "WEB_BIND_ADDRESS": port["host_ip"],
+    "WEB_PORT": str(port["published"]),
+}
+for key, value in host_settings.items():
+    if not re.fullmatch(r"[A-Za-z0-9._:/@-]+", value, flags=re.ASCII):
+        sys.exit(f"error: invalid setting {key}")
+if name.startswith("-"):
+    sys.exit("error: invalid setting SANDBOX_NAME")
+
+listen = web["environment"]["LISTEN_ADDRESSES"]
+subnet = ".".join(listen.split(".")[:2])
+edge = config["networks"]["llm_upstream"]
+dotenv = {
+    "WEB_BIND_ADDRESS": "0.0.0.0",
+    "WEB_PORT": host_settings["WEB_PORT"],
+    "SUBNET_PREFIX": subnet,
+    "SECRETS_DIR": "./secrets",
+    "LLM_UPSTREAM_INTERNAL": str(edge.get("internal", False)).lower(),
+    "LLM_UPSTREAM_GATEWAY_MODE": edge["driver_opts"]["com.docker.network.bridge.gateway_mode_ipv4"],
+    "COMPOSE_PROJECT_NAME": config["name"],
+    **db["environment"],
+    **{key: value for key, value in web["environment"].items() if key != "LISTEN_ADDRESSES"},
+    **{key: value for key, value in llm["environment"].items() if key != "LISTEN_ADDRESS"},
 }
 
-write_settings() {
-    sandbox_settings | pipe_into_sandbox sh -c 'cat > "$HOME/htzshop/.env"' \
-        || fail 1 'could not write the settings into the sandbox'
+if dotenv["LLM_PROVIDER"] == "keyword":
+    for key in ("ANTHROPIC_API_KEY", "OPENAI_COMPATIBLE_API_KEY"):
+        dotenv[key] = ""
+
+lines = []
+for key, value in dotenv.items():
+    if any(ord(character) < 32 for character in value):
+        sys.exit(f"error: invalid setting {key}")
+    lines.append(f"{key}={json.dumps(value, ensure_ascii=False)}")
+for field in (
+    name, template, port["host_ip"], str(port["published"]),
+    binds["/run/htzshop-secrets"],
+    "\n".join(lines) + "\n",
+):
+    sys.stdout.buffer.write(field.encode() + bytes([0]))
+'
 }
 
 publish_web() {
@@ -206,17 +252,25 @@ publish_web() {
         || fail 1 'could not record the published port'
 }
 
-compose_arguments=(--env-file .env)
-dev=false
+compose=(docker compose)
+if [[ -f .env ]]; then
+    compose+=(--env-file .env)
+fi
 if [[ "${1:-}" == --dev ]]; then
-    dev=true
-    compose_arguments+=(--env-file docker/modes/dev.env)
+    export LLM_PROVIDER=keyword LLM_UPSTREAM_INTERNAL=true LLM_UPSTREAM_GATEWAY_MODE=isolated
     shift
 fi
 
 sandbox_names=''
 check_prerequisites
-check_forwarded_settings
+command -v python3 > /dev/null || fail 3 'sandbox startup requires python3'
+mapfile -d '' -t settings < <("${compose[@]}" config --format json 2>/dev/null | sandbox_configuration)
+(("${#settings[@]}" == 6)) || fail 2 'cannot resolve sandbox settings'
+sandbox_name="${settings[0]}"
+sandbox_template="${settings[1]}"
+web_bind_address="${settings[2]}"
+web_port="${settings[3]}"
+secrets_dir="${settings[4]}"
 
 if grep -qxF -- "$sandbox_name" <<< "$sandbox_names"; then
     check_ownership
@@ -229,18 +283,15 @@ wait_for_engine
 check_versions
 stop_previous_stack
 copy_project
-copy_secret
-write_settings
+copy_root_credential "$secrets_dir/db_root_password"
+printf '%s' "${settings[5]}" | pipe_into_sandbox sh -c 'umask 077 && cat > "$HOME/htzshop/.env"' \
+    || fail 1 'could not write the settings into the sandbox'
 
-in_sandbox sh -c 'cd "$HOME/htzshop" && exec docker compose "$@"' sh \
-    "${compose_arguments[@]}" up --build --wait "$@" \
-    || fail 1 "docker compose up failed, sandbox ${sandbox_name} is kept for diagnosis"
+bounded 900 sbx --no-input exec "$sandbox_name" sh -c '
+    cd "$HOME/htzshop" && exec docker compose --env-file .env up --build --wait --wait-timeout 360 "$@"
+' sh "$@" || fail 1 "docker compose up failed, sandbox ${sandbox_name} is kept for diagnosis"
 
 publish_web
 
 echo "sandbox: docker sandbox ${sandbox_name}"
 echo "web: published on ${web_bind_address}:${web_port}"
-if ! $dev; then
-    echo "if the sandbox policy blocks Bedrock, allow it with:" \
-        "sbx policy allow network --sandbox ${sandbox_name} bedrock-runtime.${AWS_REGION:-}.amazonaws.com:443"
-fi

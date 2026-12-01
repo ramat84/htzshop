@@ -37,7 +37,7 @@ class Shim:
 
 def compose_subcommand(arguments: list[str]) -> str:
     position: int = 1
-    while position < len(arguments) and arguments[position] == "--env-file":
+    while position < len(arguments) and arguments[position] in {"--env-file", "-f"}:
         position += 2
     return arguments[position] if position < len(arguments) else ""
 

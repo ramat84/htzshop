@@ -1,19 +1,11 @@
 name: htzshop
 
 x-settings:
-  container_runtime: &container_runtime "${CONTAINER_RUNTIME:-runsc}"
-  web_bind_address: &web_bind_address "${WEB_BIND_ADDRESS:-127.0.0.1}"
-  web_port: &web_port "${WEB_PORT:-8080}"
-  subnet_prefix: "${SUBNET_PREFIX:-10.213}"
-  secrets_dir: "${SECRETS_DIR:-./secrets}"
-  aws_region: "${AWS_REGION:-}"
-  bedrock_model_id: "${BEDROCK_MODEL_ID:-}"
-  llm_api_resolv_conf: "${LLM_API_RESOLV_CONF:-./docker/llm-api/resolv.conf}"
+  container_runtime: "${CONTAINER_RUNTIME:-}"
   sandbox_name: "${SANDBOX_NAME:-htzshop}"
   sandbox_template: "${SANDBOX_TEMPLATE:-docker.io/sbx/shell-docker-image@sha256:971ede1d6836965d8f852ab235e1b6cde766984e70a740c150dfce9d4bb91b38}"
 
 x-sandboxed: &sandboxed
-  runtime: *container_runtime
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -29,13 +21,17 @@ services:
     <<: *sandboxed
     build: {context: ., target: db}
     image: htzshop/db:local
-    user: "999:999"
+    cap_add: [DAC_OVERRIDE, CHOWN, SETGID, SETUID]
     environment:
-      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
-      MARIADB_ROOT_HOST: localhost
-    secrets: [db_root_password]
+      DB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-}
+      DB_PASSWORD: ${DB_PASSWORD:-}
     volumes:
       - db-data:/var/lib/mysql
+      - db-reader:/run/htzshop-db-reader
+      - type: bind
+        source: ${SECRETS_DIR:-./secrets}
+        target: /run/htzshop-secrets
+        read_only: true
     tmpfs:
       - /tmp:size=128m,mode=1777
       - /run/mysqld:size=1m,uid=999,gid=999,mode=0755
@@ -43,9 +39,6 @@ services:
     cpus: 1.0
     pids_limit: 1024
     networks:
-      web_db:
-        ipv4_address: ${SUBNET_PREFIX:-10.213}.4.13
-        mac_address: "02:00:00:00:04:13"
       api_db:
         ipv4_address: ${SUBNET_PREFIX:-10.213}.6.13
         mac_address: "02:00:00:00:06:13"
@@ -57,23 +50,19 @@ services:
     user: "82:82"
     environment:
       LISTEN_ADDRESSES: ${SUBNET_PREFIX:-10.213}.1.10
+      LLM_API_BASE_URL: ${LLM_API_BASE_URL:-http://llm-api:8000}
+      HTZSHOP_BASE_PATH: ${HTZSHOP_BASE_PATH:-}
     ports:
       - target: 8080
-        host_ip: *web_bind_address
-        published: *web_port
+        host_ip: ${WEB_BIND_ADDRESS:-127.0.0.1}
+        published: "${WEB_PORT:-8080}"
     tmpfs:
       - /tmp:size=64m,mode=1777
     mem_limit: 256m
     cpus: 1.0
     pids_limit: 512
     depends_on:
-      db: {condition: service_healthy}
       llm-api: {condition: service_healthy}
-      website-api: {condition: service_healthy}
-    extra_hosts:
-      - llm-api=${SUBNET_PREFIX:-10.213}.2.11
-      - website-api=${SUBNET_PREFIX:-10.213}.3.12
-      - db=${SUBNET_PREFIX:-10.213}.4.13
     networks:
       edge:
         ipv4_address: ${SUBNET_PREFIX:-10.213}.1.10
@@ -82,20 +71,20 @@ services:
       web_llm:
         ipv4_address: ${SUBNET_PREFIX:-10.213}.2.10
         mac_address: "02:00:00:00:02:10"
-      web_api:
-        ipv4_address: ${SUBNET_PREFIX:-10.213}.3.10
-        mac_address: "02:00:00:00:03:10"
-      web_db:
-        ipv4_address: ${SUBNET_PREFIX:-10.213}.4.10
-        mac_address: "02:00:00:00:04:10"
 
   website-api:
     <<: *sandboxed
     build: {context: ., target: website-api}
     image: htzshop/website-api:local
-    user: "82:82"
+    group_add: ["999"]
     environment:
-      LISTEN_ADDRESSES: "${SUBNET_PREFIX:-10.213}.3.12 ${SUBNET_PREFIX:-10.213}.5.12"
+      LISTEN_ADDRESS: ${SUBNET_PREFIX:-10.213}.5.12
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_USER: htzshop_reader
+      DB_PASSWORD_FILE: /run/htzshop-db-reader/password
+    volumes:
+      - db-reader:/run/htzshop-db-reader:ro
     tmpfs:
       - /tmp:size=64m,mode=1777
     mem_limit: 256m
@@ -103,12 +92,7 @@ services:
     pids_limit: 512
     depends_on:
       db: {condition: service_healthy}
-    extra_hosts:
-      - db=${SUBNET_PREFIX:-10.213}.6.13
     networks:
-      web_api:
-        ipv4_address: ${SUBNET_PREFIX:-10.213}.3.12
-        mac_address: "02:00:00:00:03:12"
       llm_api:
         ipv4_address: ${SUBNET_PREFIX:-10.213}.5.12
         mac_address: "02:00:00:00:05:12"
@@ -118,21 +102,39 @@ services:
 
   llm-api:
     <<: *sandboxed
-    extends:
-      service: llm-api-mode-${COMPOSE_PROFILES:-default}
-    profiles: !reset []
     build: {context: ., target: llm-api}
     image: htzshop/llm-api:local
-    user: "10001:10001"
     environment:
-      LISTEN_ADDRESSES: ${SUBNET_PREFIX:-10.213}.2.11
-    volumes:
-      - type: bind
-        source: ${LLM_API_RESOLV_CONF:-./docker/llm-api/resolv.conf}
-        target: /etc/resolv.conf
-        read_only: true
-        bind:
-          create_host_path: false
+      LISTEN_ADDRESS: ${SUBNET_PREFIX:-10.213}.2.11
+      WEB_API_BASE_URL: "${WEB_API_BASE_URL:-http://website-api:8080}"
+      LLM_API_ALLOWED_HOSTS: "${LLM_API_ALLOWED_HOSTS:-llm-api,localhost,127.0.0.1}"
+      LLM_API_TRUSTED_PROXIES: "${LLM_API_TRUSTED_PROXIES:-}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      ANTHROPIC_MODEL: "${ANTHROPIC_MODEL:-}"
+      OPENAI_COMPATIBLE_BASE_URL: "${OPENAI_COMPATIBLE_BASE_URL:-}"
+      OPENAI_COMPATIBLE_API_KEY: "${OPENAI_COMPATIBLE_API_KEY:-}"
+      OPENAI_COMPATIBLE_MODEL: "${OPENAI_COMPATIBLE_MODEL:-}"
+      LLM_API_MAX_LLM_CALLS: "${LLM_API_MAX_LLM_CALLS:-4}"
+      LLM_API_MAX_SEARCHES: "${LLM_API_MAX_SEARCHES:-3}"
+      LLM_API_MAX_TERMS_PER_STEP: "${LLM_API_MAX_TERMS_PER_STEP:-3}"
+      LLM_API_MAX_CANDIDATES_PER_STEP: "${LLM_API_MAX_CANDIDATES_PER_STEP:-16}"
+      LLM_API_MAX_OUTPUT_TOKENS: "${LLM_API_MAX_OUTPUT_TOKENS:-1024}"
+      LLM_API_MAX_RESULTS: "${LLM_API_MAX_RESULTS:-24}"
+      LLM_API_BODY_TIMEOUT_SECONDS: "${LLM_API_BODY_TIMEOUT_SECONDS:-5}"
+      LLM_API_REQUEST_TIMEOUT_SECONDS: "${LLM_API_REQUEST_TIMEOUT_SECONDS:-25}"
+      LLM_API_LLM_READ_TIMEOUT_SECONDS: "${LLM_API_LLM_READ_TIMEOUT_SECONDS:-10}"
+      LLM_API_WEB_API_TIMEOUT_SECONDS: "${LLM_API_WEB_API_TIMEOUT_SECONDS:-4}"
+      LLM_API_MAX_OPEN_REQUESTS: "${LLM_API_MAX_OPEN_REQUESTS:-64}"
+      LLM_API_MAX_CONCURRENT_SEARCHES: "${LLM_API_MAX_CONCURRENT_SEARCHES:-8}"
+      LLM_API_LLM_WORKERS: "${LLM_API_LLM_WORKERS:-16}"
+      LLM_API_WEB_API_CONNECTIONS: "${LLM_API_WEB_API_CONNECTIONS:-6}"
+      LLM_API_CLIENT_RATE_PER_MINUTE: "${LLM_API_CLIENT_RATE_PER_MINUTE:-60}"
+      LLM_API_CLIENT_RATE_BURST: "${LLM_API_CLIENT_RATE_BURST:-20}"
+      LLM_API_GLOBAL_RATE_PER_MINUTE: "${LLM_API_GLOBAL_RATE_PER_MINUTE:-120}"
+      LLM_API_GLOBAL_RATE_BURST: "${LLM_API_GLOBAL_RATE_BURST:-40}"
+      LLM_API_BREAKER_FAILURES: "${LLM_API_BREAKER_FAILURES:-5}"
+      LLM_API_BREAKER_SECONDS: "${LLM_API_BREAKER_SECONDS:-10}"
     tmpfs:
       - /tmp:size=64m,mode=1777
     mem_limit: 256m
@@ -140,8 +142,6 @@ services:
     pids_limit: 512
     depends_on:
       website-api: {condition: service_healthy}
-    extra_hosts:
-      - website-api=${SUBNET_PREFIX:-10.213}.5.12
     networks:
       web_llm:
         ipv4_address: ${SUBNET_PREFIX:-10.213}.2.11
@@ -154,46 +154,6 @@ services:
         mac_address: "02:00:00:00:07:11"
         gw_priority: 1
 
-  llm-api-mode-default:
-    profiles: [template]
-    env_file: [./docker/llm-api/mode-default.env]
-
-  llm-api-mode-dev:
-    profiles: [template]
-    environment:
-      AWS_REGION: ${AWS_REGION:-us-east-1}
-      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-amazon.nova-lite-v1:0}
-      AWS_ENDPOINT_URL_BEDROCK_RUNTIME: http://aws-emulator:4566
-      AWS_ACCESS_KEY_ID: test
-      AWS_SECRET_ACCESS_KEY: test
-      AWS_EC2_METADATA_DISABLED: "true"
-    extra_hosts:
-      - aws-emulator=${SUBNET_PREFIX:-10.213}.7.14
-    depends_on:
-      aws-emulator: {condition: service_healthy}
-
-  aws-emulator:
-    <<: *sandboxed
-    profiles: [dev]
-    build: {context: ., target: aws-emulator}
-    image: htzshop/aws-emulator:local
-    user: "10001:10001"
-    environment:
-      SERVICES: bedrock-runtime
-      IOT_MTLS_ENABLED: "0"
-      DEV_MODE_CHECK: "${COMPOSE_PROFILES:-}/${LLM_UPSTREAM_INTERNAL:-false}"
-    tmpfs:
-      - /tmp:size=64m,mode=1777
-      - /docker-entrypoint-initaws.d:size=1m,mode=0755
-      - /etc/localstack/init:size=1m,mode=0755
-    mem_limit: 256m
-    cpus: 1.0
-    pids_limit: 512
-    networks:
-      llm_upstream:
-        ipv4_address: ${SUBNET_PREFIX:-10.213}.7.14
-        mac_address: "02:00:00:00:07:14"
-
 networks:
   edge:
     ipam:
@@ -204,16 +164,6 @@ networks:
     ipam:
       config:
         - subnet: ${SUBNET_PREFIX:-10.213}.2.0/24
-  web_api:
-    <<: *isolated
-    ipam:
-      config:
-        - subnet: ${SUBNET_PREFIX:-10.213}.3.0/24
-  web_db:
-    <<: *isolated
-    ipam:
-      config:
-        - subnet: ${SUBNET_PREFIX:-10.213}.4.0/24
   llm_api:
     <<: *isolated
     ipam:
@@ -232,9 +182,6 @@ networks:
       config:
         - subnet: ${SUBNET_PREFIX:-10.213}.7.0/24
 
-secrets:
-  db_root_password:
-    file: ${SECRETS_DIR:-./secrets}/db_root_password
-
 volumes:
   db-data:
+  db-reader:

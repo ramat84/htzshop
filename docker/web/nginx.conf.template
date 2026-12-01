@@ -21,21 +21,12 @@ http {
     server {
         __LISTEN__
         root /srv/app/public;
-        index index.php index.html;
-
-        location ~ /\. {
-            deny all;
-        }
 
         location / {
-            try_files $uri $uri/ =404;
-        }
-
-        location ~ \.php$ {
-            try_files $uri =404;
             include /etc/nginx/fastcgi_params;
-            fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+            fastcgi_param SCRIPT_FILENAME /srv/app/index.php;
             fastcgi_pass unix:/tmp/php-fpm.sock;
+            fastcgi_read_timeout 70s;
         }
     }
 }

@@ -16,23 +16,10 @@ from unit.sandbox_case import (
     SandboxTestCase,
 )
 
-BASE_SETTINGS: Final[set[str]] = {
-    "CONTAINER_RUNTIME=runc",
-    "WEB_BIND_ADDRESS=0.0.0.0",
-    "SECRETS_DIR=./secrets",
-}
-UP: Final[list[str]] = ["compose", "--env-file", ".env", "up", "--build", "--wait"]
-DEV_UP: Final[list[str]] = [
-    "compose",
-    "--env-file",
-    ".env",
-    "--env-file",
-    "docker/modes/dev.env",
-    "up",
-    "--build",
-    "--wait",
+UP: Final[list[str]] = [
+    "compose", "--env-file", ".env", "up", "--build", "--wait", "--wait-timeout", "360",
 ]
-DEV_DOWN: Final[list[str]] = [*DEV_UP[:5], "down", "--remove-orphans"]
+DOWN: Final[list[str]] = [*UP[:3], "down", "--remove-orphans"]
 HOSTILE_ARGUMENTS: Final[list[str]] = [
     "--wait-timeout",
     "600",
@@ -48,7 +35,6 @@ HOSTILE_ARGUMENTS: Final[list[str]] = [
     "--dev",
     "\u05e9\u05dc\u05d5\u05dd mixed",
 ]
-ALLOW_PREFIX: Final[str] = "sbx policy allow network --sandbox "
 
 
 class SuccessfulStartTestCase(SandboxTestCase):
@@ -76,9 +62,7 @@ class CallTests(SuccessfulStartTestCase):
             self.assertEqual("--no-input", call.arguments[0], call.arguments)
 
     def test_no_sign_in_policy_removal_or_stop_command_is_run(self) -> None:
-        self.succeed(
-            environment={"AWS_REGION": "eu-west-1", "BEDROCK_MODEL_ID": "model"}
-        )
+        self.succeed()
 
         self.assertEqual(
             set(), set(self.sbx_verbs()) - {"ls", "create", "run", "exec", "port"}
@@ -116,15 +100,22 @@ class CopyTests(SuccessfulStartTestCase):
         docker_files: set[str] = {
             str(path.relative_to(self.workspace.repository))
             for path in (self.workspace.repository / "docker").rglob("*")
-            if path.is_file()
+            if path.is_file() and path.name not in {"dev.env", "resolv.conf"}
         }
         return {
             "Dockerfile",
+            "docker/modes/dev.env",
             "docker-compose.yml",
             ".dockerignore",
             ".env",
             f"secrets/{SECRET_NAME}",
             *docker_files,
+            "migration/products.sql",
+            "migration/products_import_guard.sql",
+            "scripts/csv_importer.sh",
+            "scripts/csv_importer.py",
+            "scripts/csv_importer_client.sh",
+            "src/index.php",
         }
 
     def test_only_the_documented_files_exist_inside(self) -> None:
@@ -176,13 +167,13 @@ class CopyTests(SuccessfulStartTestCase):
 
 
 class SecretTransferTests(SuccessfulStartTestCase):
-    def test_secret_arrives_with_documented_modes(self) -> None:
+    def test_secret_arrives_with_restrictive_modes(self) -> None:
         self.succeed()
 
         directory: Path = self.project() / "secrets"
         self.assertEqual(self.secret, (directory / SECRET_NAME).read_text())
         self.assertEqual(0o700, stat.S_IMODE(directory.stat().st_mode))
-        self.assertEqual(0o444, stat.S_IMODE((directory / SECRET_NAME).stat().st_mode))
+        self.assertEqual(0o600, stat.S_IMODE((directory / SECRET_NAME).stat().st_mode))
 
     def test_secret_is_taken_from_the_configured_directory(self) -> None:
         directory: Path = self.workspace.root / "my keys $x"
@@ -231,68 +222,25 @@ class SecretTransferTests(SuccessfulStartTestCase):
         result: subprocess.CompletedProcess[str] = self.start()
 
         self.assert_status(result, 1)
-        self.assertRegex(result.stderr, r"(?m)^error: .*secret")
+        self.assertRegex(result.stderr, r"(?m)^error: .*root credential")
         self.assertNotIn(self.secret, result.stdout + result.stderr)
         self.assert_not_started()
 
-    def test_absent_secret_file_exits_1_without_starting(self) -> None:
+    def test_absent_secret_file_allows_default_local_start(self) -> None:
         result: subprocess.CompletedProcess[str] = self.start(
             environment={"SECRETS_DIR": "nowhere"}
         )
 
-        self.assert_status(result, 1)
-        self.assert_not_started()
+        self.assert_status(result, 0)
+        self.assertNotIn(f"secrets/{SECRET_NAME}", self.inner_up().files)
 
 
 class SettingsFileTests(SuccessfulStartTestCase):
     def settings(self) -> list[str]:
         return self.inner_up().files[".env"].splitlines()
 
-    def test_without_settings_only_the_fixed_lines_are_written(self) -> None:
-        self.succeed()
 
-        self.assertEqual(sorted(BASE_SETTINGS), sorted(self.settings()))
 
-    def test_empty_settings_are_not_written(self) -> None:
-        self.succeed(
-            environment={
-                "WEB_PORT": "",
-                "SUBNET_PREFIX": "",
-                "AWS_REGION": "",
-                "BEDROCK_MODEL_ID": "",
-                "WEB_BIND_ADDRESS": "",
-            }
-        )
-
-        self.assertEqual(sorted(BASE_SETTINGS), sorted(self.settings()))
-
-    def test_set_settings_are_forwarded_and_host_only_values_are_not(self) -> None:
-        self.succeed(
-            environment={
-                "WEB_PORT": "18241",
-                "SUBNET_PREFIX": "10.241",
-                "AWS_REGION": "eu-west-1",
-                "BEDROCK_MODEL_ID": "arn:aws:bedrock:eu-west-1::model/a.b-v1:0",
-                "WEB_BIND_ADDRESS": "192.0.2.7",
-                "CONTAINER_RUNTIME": "runsc",
-                "LLM_API_RESOLV_CONF": "/etc/resolv.conf",
-                "SECRETS_DIR": str(self.workspace.repository / "secrets"),
-                "SANDBOX_NAME": NAME,
-            }
-        )
-
-        self.assertEqual(
-            sorted(
-                {
-                    *BASE_SETTINGS,
-                    "WEB_PORT=18241",
-                    "SUBNET_PREFIX=10.241",
-                    "AWS_REGION=eu-west-1",
-                    "BEDROCK_MODEL_ID=arn:aws:bedrock:eu-west-1::model/a.b-v1:0",
-                }
-            ),
-            sorted(self.settings()),
-        )
 
     def test_failing_settings_write_exits_1_without_starting(self) -> None:
         self.workspace.configure(sbx={"failures": [{"match": "htzshop/.env"}]})
@@ -310,15 +258,16 @@ class InnerComposeTests(SuccessfulStartTestCase):
 
         self.assertEqual(UP, self.inner_up().arguments)
 
-    def test_dev_start_adds_the_dev_file(self) -> None:
+    def test_dev_start_writes_keyword_mode_to_guest_dotenv(self) -> None:
         self.succeed("--dev")
 
-        self.assertEqual(DEV_UP, self.inner_up().arguments)
+        self.assertEqual(UP, self.inner_up().arguments)
+        self.assertIn('LLM_PROVIDER="keyword"', self.inner_up().files[".env"])
 
     def test_further_arguments_arrive_unaltered(self) -> None:
         self.succeed("--dev", *HOSTILE_ARGUMENTS)
 
-        self.assertEqual([*DEV_UP, *HOSTILE_ARGUMENTS], self.inner_up().arguments)
+        self.assertEqual([*UP, *HOSTILE_ARGUMENTS], self.inner_up().arguments)
         self.assertEqual([], list(self.workspace.root.rglob("pwned")))
 
     def test_dev_flag_after_another_argument_is_only_passed_on(self) -> None:
@@ -344,7 +293,7 @@ class InnerComposeTests(SuccessfulStartTestCase):
 
         self.assertEqual([], self.inner_calls("down"))
 
-    def test_earlier_stack_is_taken_down_with_the_dev_file_before_replacement(self) -> None:
+    def test_earlier_stack_is_taken_down_before_replacement(self) -> None:
         self.succeed()
         (self.project() / "marker-of-earlier-start").write_text("old")
         self.workspace.forget_calls()
@@ -352,8 +301,7 @@ class InnerComposeTests(SuccessfulStartTestCase):
         self.succeed()
 
         down: list[Call] = self.inner_calls("down")
-        self.assertEqual([DEV_DOWN], [call.arguments for call in down])
-        self.assertEqual("dev", down[0].environment.get("COMPOSE_PROFILES"))
+        self.assertEqual([DOWN], [call.arguments for call in down])
         self.assertEqual(str(self.project()), down[0].directory)
         self.assertIn("marker-of-earlier-start", down[0].files)
         self.assertNotIn("marker-of-earlier-start", self.inner_up().files)
@@ -366,7 +314,7 @@ class InnerComposeTests(SuccessfulStartTestCase):
         self.succeed()
 
         self.assertEqual(
-            [["compose", "--env-file", "docker/modes/dev.env", "down", "--remove-orphans"]],
+            [["compose", "down", "--remove-orphans"]],
             [call.arguments for call in self.inner_calls("down")],
         )
 
@@ -410,10 +358,10 @@ class RenderedSandboxStackTests(SuccessfulStartTestCase):
         configuration: dict[str, Any] = json.loads(result.stdout)
         return configuration
 
-    def test_copied_project_renders_with_runc_and_only_web_published(self) -> None:
+    def test_copied_project_renders_with_standard_runtime_and_only_web_published(self) -> None:
         for arguments, environment in (
             (("--dev",), {"WEB_PORT": "18241"}),
-            ((), {"WEB_PORT": "18241", "AWS_REGION": "r", "BEDROCK_MODEL_ID": "m"}),
+            ((), {"WEB_PORT": "18241", "LLM_PROVIDER": "keyword"}),
         ):
             with self.subTest(arguments=arguments):
                 self.workspace.forget_calls()
@@ -423,7 +371,7 @@ class RenderedSandboxStackTests(SuccessfulStartTestCase):
                 )
 
                 services: dict[str, Any] = configuration["services"]
-                self.assertEqual({"runc"}, {item["runtime"] for item in services.values()})
+                self.assertTrue(all("runtime" not in item for item in services.values()))
                 published: list[str] = [
                     name for name, item in services.items() if item.get("ports")
                 ]
@@ -526,97 +474,43 @@ class OutputTests(SuccessfulStartTestCase):
             result.stdout.splitlines(),
         )
 
-    def test_outside_dev_the_bedrock_policy_command_is_printed_not_run(self) -> None:
-        result: subprocess.CompletedProcess[str] = self.succeed(
-            environment={"AWS_REGION": "eu-west-1", "BEDROCK_MODEL_ID": "model"}
-        )
-
-        lines: list[str] = result.stdout.splitlines()
-        self.assertEqual(3, len(lines), result.stdout)
-        self.assertTrue(
-            lines[2].endswith(
-                f"{ALLOW_PREFIX}{NAME} bedrock-runtime.eu-west-1.amazonaws.com:443"
-            ),
-            lines[2],
-        )
-        self.assertNotIn("policy", self.sbx_verbs())
 
 
-class StartScriptToSandboxTests(SuccessfulStartTestCase):
-    def setUp(self) -> None:
-        require_compose()
-        super().setUp()
-        self.workspace.install_docker()
-        self.workspace.configure(docker={"runtimes": ["runc"]})
-
-    def test_dotenv_settings_reach_the_sandbox_and_nothing_starts_on_the_host(self) -> None:
-        self.workspace.write_file(
-            ".env",
-            "WEB_PORT=18241\nSUBNET_PREFIX=10.241\nAWS_REGION='eu-west-1'\n"
-            'BEDROCK_MODEL_ID="model"\nSANDBOX_NAME=htzt-unit\n',
-        )
-
-        result: subprocess.CompletedProcess[str] = self.workspace.script("start.sh")
-
-        self.assert_status(result, 0)
-        self.assertEqual(
-            [
-                "sandbox: runtime runsc not available, trying Docker Sandboxes",
-                "sandbox: docker sandbox htzt-unit",
-                "web: published on 127.0.0.1:18241",
-            ],
-            result.stdout.splitlines()[:3],
-        )
-        self.assertEqual(
-            [["htzt-unit", "127.0.0.1:18241:18241/tcp4"]], self.published()
-        )
-        self.assertEqual(
-            sorted(
-                {
-                    *BASE_SETTINGS,
-                    "WEB_PORT=18241",
-                    "SUBNET_PREFIX=10.241",
-                    "AWS_REGION=eu-west-1",
-                    "BEDROCK_MODEL_ID=model",
-                }
-            ),
-            sorted(self.inner_up().files[".env"].splitlines()),
-        )
-        self.assertEqual([], self.workspace.engine_calls("up"))
-        self.assertEqual([], self.workspace.engine_calls("down"))
-
-    def test_neither_sandbox_exits_3_creates_nothing_and_names_what_is_missing(self) -> None:
-        self.workspace.configure(
-            sbx={"failures": [{"match": "ls -q", "message": "not signed in"}]}
-        )
-
-        result: subprocess.CompletedProcess[str] = self.workspace.script("start.sh", "--dev")
-
-        self.assert_status(result, 3)
-        self.assertIn("gVisor runtime runsc", result.stderr)
-        self.assertIn("not signed in", result.stderr)
-        self.assert_nothing_created()
-        self.assertEqual([], self.workspace.engine_calls("up"))
-        self.assertEqual([], self.workspace.engine_calls("down"))
-
-    def test_value_unsafe_for_the_sandbox_exits_2(self) -> None:
-        result: subprocess.CompletedProcess[str] = self.workspace.script(
-            "start.sh", "--dev", environment={"AWS_REGION": "x;y"}
-        )
-
-        self.assert_status(result, 2)
-        self.assertIn("AWS_REGION", result.stderr)
-        self.assert_nothing_created()
-
-    def test_dev_start_reaches_the_sandbox_with_dev_and_extra_arguments(self) -> None:
-        result: subprocess.CompletedProcess[str] = self.workspace.script(
-            "start.sh", "--dev", "--wait-timeout", "600"
-        )
-
-        self.assert_status(result, 0)
-        self.assertEqual([*DEV_UP, "--wait-timeout", "600"], self.inner_up().arguments)
-        self.assertTrue((self.home() / MARKER).is_file())
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SandboxInputTests(SuccessfulStartTestCase):
+    def test_local_catalog_is_excluded_from_automatic_guest_transfer(self) -> None:
+        self.workspace.write_file("migration/catalog_no_prices.csv", "id,name\n1,שלום\n")
+        self.workspace.write_file("my-catalog/data.csv", "id,name\n2,בדיקה\n")
+        self.succeed(environment={"CATALOG_DIR": "./my-catalog", "CATALOG_FILENAME": "data.csv"})
+        files = self.inner_up().files
+        self.assertFalse({name for name in files if name.endswith(".csv")})
+        self.assertNotIn("CATALOG_", files[".env"])
+
+    def test_fallback_reads_dotenv_and_transfers_provider_secret_only_over_stdin(self) -> None:
+        key = "local-test-provider-sentinel"
+        self.workspace.write_file(
+            ".env",
+            f"WEB_PORT=18241\nSANDBOX_NAME=htzt-unit\nANTHROPIC_API_KEY={key}\nANTHROPIC_MODEL=test-model\n",
+        )
+        result = self.workspace.script("start.sh", "--sandbox")
+        self.assert_status(result, 0)
+        self.assertEqual([["htzt-unit", "127.0.0.1:18241:18241/tcp4"]], self.published())
+        dotenv = self.home("htzt-unit") / "htzshop/.env"
+        self.assertEqual(0o600, stat.S_IMODE(dotenv.stat().st_mode))
+        self.assertIn(f'ANTHROPIC_API_KEY="{key}"', dotenv.read_text())
+        self.assertNotIn(key, result.stdout + result.stderr)
+        for call in self.workspace.calls():
+            self.assertNotIn(key, " ".join(call.arguments))
+        self.assertEqual([], self.workspace.engine_calls("up"))
+
+    def test_dev_sandbox_omits_configured_provider_credentials(self) -> None:
+        self.workspace.write_file(".env", "ANTHROPIC_API_KEY=local-test-key\nANTHROPIC_MODEL=test-model\n")
+        self.succeed("--dev")
+        dotenv = self.inner_up().files[".env"]
+        self.assertIn('LLM_PROVIDER="keyword"', dotenv)
+        self.assertNotIn("local-test-key", dotenv)

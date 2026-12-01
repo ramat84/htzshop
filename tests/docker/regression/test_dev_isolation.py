@@ -1,13 +1,18 @@
 from __future__ import annotations
 
-from typing import ClassVar
+import unittest
 
-from regression import isolation
-
-
-class RunscDevIsolationTest(isolation.DevIsolationScenarios):
-    RUNTIME: ClassVar[str] = "runsc"
+from regression.isolation import IsolationScenarios
 
 
-class RuncDevIsolationTest(isolation.DevIsolationScenarios):
-    RUNTIME: ClassVar[str] = "runc"
+class StandardDevIsolationTest(IsolationScenarios, unittest.TestCase):
+    dev = True
+    prefix = "10.248"
+    port = 18248
+
+
+class RunscDevIsolationTest(IsolationScenarios, unittest.TestCase):
+    runtime = "runsc"
+    dev = True
+    prefix = "10.249"
+    port = 18249

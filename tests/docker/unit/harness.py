@@ -26,6 +26,10 @@ TASK_FILES: Final[tuple[str, ...]] = (
     "Dockerfile",
     "docker",
     "docker-compose.yml",
+    "docker-compose.runsc.yml",
+    "migration/products.sql",
+    "migration/products_import_guard.sql",
+    "src/index.php",
     "scripts",
 )
 HOST_TOOLS: Final[tuple[str, ...]] = (
@@ -38,11 +42,13 @@ HOST_TOOLS: Final[tuple[str, ...]] = (
     "grep",
     "mkdir",
     "od",
+    "python3",
     "rm",
     "sh",
     "sleep",
     "tar",
     "touch",
+    "timeout",
     "tr",
     "uname",
 )
@@ -133,6 +139,7 @@ class Workspace:
             if source.is_dir():
                 shutil.copytree(source, self.repository / name)
             else:
+                (self.repository / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, self.repository / name)
 
     def _link_tools(self) -> None:
@@ -184,6 +191,7 @@ class Workspace:
         self.install_shim("docker")
 
     def install_sandbox(self) -> None:
+        self.install_docker()
         self.install_shim("sbx")
         self.install_shim("docker", self.sandbox_shims / "docker")
         if not kvm_accessible():

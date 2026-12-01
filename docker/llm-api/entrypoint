@@ -1,21 +1,4 @@
 #!/bin/sh
 set -eu
 
-require() {
-    if [ -z "$2" ]; then
-        echo "error: missing required setting $1" >&2
-        exit 1
-    fi
-}
-
-require AWS_REGION "${AWS_REGION:-}"
-require BEDROCK_MODEL_ID "${BEDROCK_MODEL_ID:-}"
-
-if [ -z "${AWS_ENDPOINT_URL_BEDROCK_RUNTIME:-}" ] \
-    && uname -r | grep -q gvisor \
-    && grep -qxF 'nameserver 127.0.0.11' /etc/resolv.conf; then
-    echo 'error: missing required setting LLM_API_RESOLV_CONF' >&2
-    exit 1
-fi
-
-exec "$@"
+exec "$@" --host "${LISTEN_ADDRESS:-0.0.0.0}"

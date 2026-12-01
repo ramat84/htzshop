@@ -18,14 +18,12 @@ MEMORY_LIMITS: Final[dict[str, int]] = {
     "web": 256 * MEBIBYTE,
     "website-api": 256 * MEBIBYTE,
     "llm-api": 256 * MEBIBYTE,
-    "aws-emulator": 256 * MEBIBYTE,
 }
 PROCESS_LIMITS: Final[dict[str, int]] = {
     "db": 1024,
     "web": 512,
     "website-api": 512,
     "llm-api": 512,
-    "aws-emulator": 512,
 }
 UNITS: Final[dict[str, int]] = {"B": 1, "KiB": 1024, "MiB": MEBIBYTE, "GiB": 1024 * MEBIBYTE}
 SETTLE_SECONDS: Final[float] = 30.0
@@ -116,7 +114,7 @@ def measure_idle(stack: support.Stack) -> dict[str, Usage]:
 def report_image_sizes(stack: support.Stack) -> None:
     measure.report("image sizes (reported by image inspect; sum of layer sizes in history):")
     for service in stack.services:
-        image: str = stack.inspect(service)["Image"]
+        image: str = stack.inspect(service)["Config"]["Image"]
         size: int = int(
             support.run(
                 ["docker", "image", "inspect", "--format", "{{.Size}}", image], check=True
@@ -154,6 +152,7 @@ class RunningStackTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        support.require_engine()
         cls.stack = support.Stack(measure.PROJECT, measure.SUBNET_PREFIX, measure.WEB_PORT)
         cls.addClassCleanup(cls.stack.destroy)
         cls.stack.down()
@@ -199,9 +198,11 @@ class RunningStackTest(unittest.TestCase):
         identifier: str = self.stack.container_id(service)
         before: dict[str, Any] = self.stack.inspect(service)
         started: float = time.monotonic()
+        user: list[str] = ["--user", "999:999"] if service == "db" else []
         killed: subprocess.CompletedProcess[str] = support.run(
-            ["docker", "exec", identifier, "sh", "-c", kill]
+            ["docker", "exec", *user, identifier, "sh", "-c", kill]
         )
+        self.assertIn(killed.returncode, (0, 143), f"could not stop {service}: {killed.stderr}")
         details: dict[str, Any] = before
         recovered: bool = False
         elapsed: float = 0.0
@@ -240,14 +241,12 @@ class RunningStackTest(unittest.TestCase):
     def test_restart_of_web_after_nginx_kill_is_healthy_within_90_seconds(self) -> None:
         self.assert_restart_within_bound("web", 'kill -KILL "$(cat /tmp/nginx.pid)"')
 
-    def test_restart_of_website_api_after_idle_kill_is_healthy_within_90_seconds(self) -> None:
-        self.assert_restart_within_bound("website-api", 'kill -KILL "$(cat /tmp/idle.pid)"')
+    def test_restart_of_website_api_after_server_exit_is_healthy_within_90_seconds(self) -> None:
+        self.assert_restart_within_bound("website-api", 'kill -TERM 1')
 
-    def test_restart_of_llm_api_after_idle_kill_is_healthy_within_90_seconds(self) -> None:
-        self.assert_restart_within_bound("llm-api", 'kill -KILL "$(cat /tmp/idle.pid)"')
+    def test_restart_of_llm_api_after_server_exit_is_healthy_within_90_seconds(self) -> None:
+        self.assert_restart_within_bound("llm-api", 'kill -TERM 1')
 
-    def test_restart_of_aws_emulator_after_main_exit_is_healthy_within_90_seconds(self) -> None:
-        self.assert_restart_within_bound("aws-emulator", "kill -TERM 1")
 
 
 if __name__ == "__main__":

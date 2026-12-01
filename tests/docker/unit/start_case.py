@@ -2,20 +2,8 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Final
 
 from unit.harness import Call, WorkspaceTestCase, require_compose
-
-DEV_FILE: Final[str] = "docker/modes/dev.env"
-DEV_ARGUMENTS: Final[list[str]] = ["--env-file", DEV_FILE]
-DOTENV_ARGUMENTS: Final[list[str]] = ["--env-file", ".env"]
-REQUIRED: Final[dict[str, str]] = {
-    "AWS_REGION": "eu-west-1",
-    "BEDROCK_MODEL_ID": "amazon.nova-lite-v1:0",
-}
-LINE_NONE: Final[str] = "sandbox: none (CONTAINER_RUNTIME=runc was set explicitly)"
-LINE_GVISOR: Final[str] = "sandbox: gvisor (runtime runsc)"
-LINE_FALLBACK: Final[str] = "sandbox: runtime runsc not available, trying Docker Sandboxes"
 
 
 class StartTestCase(WorkspaceTestCase):

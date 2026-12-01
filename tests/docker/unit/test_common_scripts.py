@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import os
-import signal
 import socket
 import subprocess
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Final
 
-from unit.harness import RESERVED_PORT, Workspace, WorkspaceTestCase, wait_until
+from unit.harness import RESERVED_PORT, Workspace, WorkspaceTestCase
 
 HEADER: Final[str] = "  sl  local_address rem_address   st tx_queue rx_queue\n"
 
@@ -88,55 +88,31 @@ class CheckListeningTests(WorkspaceTestCase):
         self.assertNotEqual(0, self.workspace.run([script, "http"]).returncode)
 
 
-class IdleTests(WorkspaceTestCase):
-    def start(self) -> tuple[subprocess.Popen[str], Path]:
-        pid_directory: Path = self.workspace.root / "idle-tmp"
-        pid_directory.mkdir()
-        self.workspace.rewrite("docker/common/idle", {"/tmp/": f"{pid_directory}/"})
-        process: subprocess.Popen[str] = self.workspace.start_process(
-            [self.workspace.repository / "docker/common/idle"]
-        )
-        self.addCleanup(self.reap, process)
-        pid_file: Path = pid_directory / "idle.pid"
-        wait_until(lambda: pid_file.exists() and pid_file.read_text().strip() != "", "pid file")
-        return process, pid_file
+class HttpHealthProbeTests(WorkspaceTestCase):
+    def test_probe_checks_health_route_and_host_and_requires_http_200(self) -> None:
+        requests: list[tuple[str, str | None]] = []
 
-    def reap(self, process: subprocess.Popen[str]) -> None:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.communicate()
+        class HealthHandler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                requests.append((self.path, self.headers.get("Host")))
+                status = 200 if self.headers.get("Host") == "website-api" else 503
+                self.send_response(status)
+                self.end_headers()
 
-    def test_stop_signals_end_with_status_0(self) -> None:
-        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGQUIT):
-            with self.subTest(signal=number.name):
-                self.workspace = self.new_workspace()
-                process, pid_file = self.start()
-
-                process.send_signal(number)
-
-                self.assertEqual(0, process.wait(timeout=10))
-
-    def test_announces_itself_and_records_a_live_sleep_pid(self) -> None:
-        process, pid_file = self.start()
-
-        sleeper: int = int(pid_file.read_text())
-        os.kill(sleeper, 0)
-        wait_until(lambda: process.poll() is None, "idle running")
-        process.send_signal(signal.SIGTERM)
-        process.wait(timeout=10)
-        os.killpg(process.pid, signal.SIGKILL)
-        output: str = process.communicate(timeout=10)[0]
-        self.assertIn("idle: no application is installed yet", output)
-
-    def test_dying_sleep_process_ends_with_status_1(self) -> None:
-        process, pid_file = self.start()
-
-        os.kill(int(pid_file.read_text()), signal.SIGKILL)
-
-        self.assertEqual(1, process.wait(timeout=10))
-
-
-if __name__ == "__main__":
-    unittest.main()
+        with ThreadingHTTPServer(("127.0.0.1", 0), HealthHandler) as server:
+            server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+            server_thread.start()
+            try:
+                for host, expected in (("website-api", 0), ("invalid-host", 1)):
+                    with self.subTest(host=host):
+                        result = self.workspace.run([
+                            self.workspace.tools / "python3",
+                            self.workspace.repository / "docker/common/check-http",
+                            str(server.server_port),
+                            host,
+                        ])
+                        self.assert_status(result, expected)
+            finally:
+                server.shutdown()
+                server_thread.join(timeout=5)
+        self.assertEqual([("/healthz", "website-api"), ("/healthz", "invalid-host")], requests)
