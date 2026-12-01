@@ -1,3 +1,4 @@
+import asyncio
 import json
 from decimal import Decimal
 from typing import cast
@@ -94,9 +95,12 @@ class MariaDbProductRepository:
                 "SET SESSION max_statement_time = %s", (self._statement_timeout,)
             )
             await cursor.execute(sql, params)
-            return await cursor.fetchall()
-        finally:
+            rows: list[tuple[object, ...]] = await cursor.fetchall()
+            await connection.close()
+            return rows
+        except (Exception, asyncio.CancelledError):
             await connection.shutdown()
+            raise
 
     @staticmethod
     def _products(rows: list[tuple[object, ...]]) -> tuple[Product, ...]:

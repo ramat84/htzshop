@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -10,6 +11,7 @@ class SqlContractTests(unittest.IsolatedAsyncioTestCase):
         with patch("product_api.mariadb_repository.MySQLConnection") as connect:
             connection = connect.return_value
             connection.connect = AsyncMock()
+            connection.close = AsyncMock()
             connection.shutdown = AsyncMock()
             cursor = AsyncMock()
             cursor.fetchall.return_value = []
@@ -25,4 +27,22 @@ class SqlContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("LOCATE", statement)
         self.assertNotIn("Kettle", statement)
         self.assertEqual(arguments, ('["קפה", "Kettle"]', "קפה Kettle Kettle", 7))
+        connection.close.assert_awaited_once()
+        connection.shutdown.assert_not_awaited()
+
+    async def test_cancelled_read_shuts_down_connection(self) -> None:
+        with patch("product_api.mariadb_repository.MySQLConnection") as connect:
+            connection = connect.return_value
+            connection.connect = AsyncMock()
+            connection.close = AsyncMock()
+            connection.shutdown = AsyncMock()
+            cursor = AsyncMock()
+            cursor.fetchall.side_effect = asyncio.CancelledError
+            connection.cursor = AsyncMock(return_value=cursor)
+            repository = MariaDbProductRepository(DatabaseSettings())
+
+            with self.assertRaises(asyncio.CancelledError):
+                await repository.check_health()
+
         connection.shutdown.assert_awaited_once()
+        connection.close.assert_not_awaited()

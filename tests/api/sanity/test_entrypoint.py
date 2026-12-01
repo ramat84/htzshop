@@ -25,6 +25,7 @@ class EntrypointTests(unittest.IsolatedAsyncioTestCase):
                 with patch("product_api.mariadb_repository.MySQLConnection") as driver:
                     connection = driver.return_value
                     connection.connect = AsyncMock(side_effect=error)
+                    connection.close = AsyncMock()
                     connection.shutdown = AsyncMock()
                     cursor = AsyncMock()
                     cursor.fetchall.return_value = []
@@ -38,11 +39,14 @@ class EntrypointTests(unittest.IsolatedAsyncioTestCase):
                     )
                     self.assertEqual(driver.call_args.kwargs["database"], "htzshop")
                     connection.connect.assert_awaited_once()
-                    connection.shutdown.assert_awaited_once()
                     if error is None:
+                        connection.close.assert_awaited_once()
+                        connection.shutdown.assert_not_awaited()
                         connection.cursor.assert_awaited_once_with(prepared=True)
                         cursor.execute.assert_awaited_with("SELECT id FROM products LIMIT 1", ())
                     else:
+                        connection.close.assert_not_awaited()
+                        connection.shutdown.assert_awaited_once()
                         cursor.execute.assert_not_awaited()
 
                 self.assertEqual(sent[0]["status"], status)
