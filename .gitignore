@@ -1,4 +1,6 @@
-migration
+/migration/*
+!/migration/products.sql
+!/migration/products_import_guard.sql
 docs/plans/cache
 secrets/
 .env
