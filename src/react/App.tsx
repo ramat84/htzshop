@@ -12,7 +12,7 @@ export interface AppProps {
 
 export default function App({ initialData }: AppProps) {
     const [inputQuery, setInputQuery] = useState(initialData.query);
-    const [isLoading, setIsLoading] = useState(false);
+    const [pendingAction, setPendingAction] = useState<'search' | 'retry' | null>(null);
     const searchInputRef = useRef<HTMLInputElement | null>(null);
 
     const homeUrl = initialData.base_path === '' ? '/' : `${initialData.base_path}/`;
@@ -23,7 +23,7 @@ export default function App({ initialData }: AppProps) {
                 return;
             }
 
-            setIsLoading(false);
+            setPendingAction(null);
             setInputQuery(initialData.query);
         };
 
@@ -48,9 +48,16 @@ export default function App({ initialData }: AppProps) {
     const handleSearchSubmit = (): void => {
         const nextUrl = buildSearchUrl(initialData.base_path, inputQuery);
         flushSync(() => {
-            setIsLoading(true);
+            setPendingAction('search');
         });
         window.location.assign(nextUrl);
+    };
+
+    const handleRetry = (): void => {
+        flushSync(() => {
+            setPendingAction('retry');
+        });
+        window.location.reload();
     };
 
     const showHeroAndSearch = initialData.page !== 'not_found';
@@ -108,20 +115,22 @@ export default function App({ initialData }: AppProps) {
                             <SearchBox
                                 query={inputQuery}
                                 inputRef={searchInputRef}
-                                isSubmitting={isLoading}
+                                isSubmitting={pendingAction !== null}
                                 onQueryChange={setInputQuery}
                                 onSubmit={handleSearchSubmit}
                             />
                         </section>
 
-                        {isLoading ? (
+                        {pendingAction !== null ? (
                             <div
                                 role="status"
                                 aria-live="polite"
                                 className="mt-10 flex flex-col items-center justify-center gap-3 text-neutral-600"
                             >
                                 <div className="htzshop-spinner" aria-hidden="true" />
-                                <p className="text-base font-medium">מחפשים מוצרים...</p>
+                                <p className="text-base font-medium">
+                                    {pendingAction === 'retry' ? 'מנסים שוב...' : 'מחפשים מוצרים...'}
+                                </p>
                             </div>
                         ) : initialData.page === 'error' ? (
                             <div
@@ -133,7 +142,7 @@ export default function App({ initialData }: AppProps) {
                                 </p>
                                 <button
                                     type="button"
-                                    onClick={() => window.location.reload()}
+                                    onClick={handleRetry}
                                     className="mt-4 inline-flex items-center justify-center rounded-full bg-neutral-950 hover:bg-neutral-800 text-white px-6 min-h-[44px] text-sm font-medium transition-colors cursor-pointer"
                                 >
                                     נסו שוב

@@ -251,14 +251,23 @@ for (const [engine, launch] of engines) {
             assert.deepEqual(await articleNames(page), []);
         });
 
-        await scenario('retry reloads a 503 search after the agent becomes available', async (page, url, _, { recover }) => {
+        await scenario('retry shows progress and reloads a 503 search after the agent becomes available', async (page, url, _, { recover }) => {
             assert.equal((await results(page, url, 'Coffee')).status(), 503);
             await page.waitForSelector('[role=alert]');
             assert.match(await page.$eval('[role=alert]', (alert) => alert.textContent), /לא ניתן לטעון את קטלוג המוצרים/);
             recover();
-            const [response] = await Promise.all([
-                page.waitForNavigation(), page.click('[role=alert] button'),
+            const [response, loading] = await Promise.all([
+                page.waitForNavigation(),
+                page.$eval('[role=alert] button', (button, submitSelector) => {
+                    button.click();
+                    return {
+                        status: document.querySelector('[role=status]')?.textContent,
+                        disabled: document.querySelector(submitSelector).disabled,
+                        retryVisible: document.contains(button),
+                    };
+                }, SUBMIT),
             ]);
+            assert.deepEqual(loading, { status: 'מנסים שוב...', disabled: true, retryVisible: false });
             assert.equal(response.status(), 200);
             await page.waitForSelector('article');
             assert.deepEqual(await articleNames(page), PRODUCT_NAMES);
