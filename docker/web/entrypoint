@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+ipv4="(${octet}\.){3}${octet}"
+listen_addresses="${LISTEN_ADDRESSES:-0.0.0.0}"
+
+if [[ ! "$listen_addresses" =~ ^${ipv4}(\ +${ipv4})*$ ]]; then
+    echo 'error: invalid setting LISTEN_ADDRESSES' >&2
+    exit 1
+fi
+
+read -r -a addresses <<< "$listen_addresses"
+
+while IFS= read -r line; do
+    if [[ "$line" =~ ^([[:space:]]*)__LISTEN__$ ]]; then
+        printf "${BASH_REMATCH[1]}listen %s:8080;\n" "${addresses[@]}"
+    else
+        printf '%s\n' "$line"
+    fi
+done < /etc/web/nginx.conf.template > /tmp/nginx.conf
+
+servers=()
+
+stop_servers() {
+    kill -TERM "${servers[@]}" 2> /dev/null || true
+    wait "${servers[@]}" 2> /dev/null || true
+}
+
+trap 'stop_servers; exit 0' TERM INT QUIT
+
+php-fpm --nodaemonize --fpm-config /etc/web/php-fpm.conf &
+servers+=("$!")
+nginx -e /dev/stderr -c /tmp/nginx.conf -g 'daemon off;' &
+servers+=("$!")
+
+status=0
+wait -n "${servers[@]}" || status=$?
+echo "web: a server process exited (status ${status})" >&2
+stop_servers
+exit 1

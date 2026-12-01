@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+trap 'exit 0' TERM INT QUIT
+
+sleep infinity &
+idle_pid=$!
+echo "$idle_pid" > /tmp/idle.pid
+echo 'idle: no application is installed yet'
+wait "$idle_pid" || true
+exit 1

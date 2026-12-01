@@ -6,13 +6,26 @@
 |---|---|---|
 | Run mode? | Automatic | user |
 | Old plan and cache files from an earlier run? | Overwrite them; plan from scratch without reading them | user |
-| How to handle the microVM requirement, given that Docker Sandboxes needs a supported platform and a Docker sign-in? | Build it and verify where possible; report the criterion as unverified otherwise; install nothing | user |
-| What does "builtin microvm sandboxes" mean? | Docker Sandboxes (`sbx`) | you |
-| What is "close to Amazon Bedrock infrastructure" without AgentCore? | Microvm-isolated AWS container tasks calling Bedrock Runtime | you |
-| Is application code needed? | Minimal services that prove the call chain; no product features | you |
-| Is AWS deployment automation needed? | No: the task names a Dockerfile and a Compose file | you |
-| One Dockerfile or several? | One multi-stage file, as the requirement says "Dockerfile" | requirement |
+| How to handle a sandbox that needs a supported platform and a Docker sign-in? | Build it and verify where possible; report the criterion as unverified otherwise; install nothing | user |
+| Sandbox choice (answer given before the requirement file was last changed) | "Use gVisor if available, otherwise no local sandbox". Superseded: the changed requirement says "otherwise use docker sandboxes" | user, then requirement |
+| What does "docker sandboxes" mean? | Docker Sandboxes (`sbx`) | you |
+| When is gVisor available? | When the engine lists a `runsc` runtime | you |
+| Neither gVisor nor Docker Sandboxes possible? | Start nothing and say what is missing; unsandboxed only by explicit setting | you |
+| What if a container cannot work under gVisor? | Report it as a blocker and ask; no silent exception | you |
+| What is "close to Amazon Bedrock infrastructure" without AgentCore? | MicroVM-isolated AWS container tasks calling Bedrock Runtime | you |
+| What may the containers run without application files? | Server software and configuration; idle process in both API containers | you |
+| What does "do not set the db" allow? | Only what the MariaDB image needs to start | requirement, you |
+| Which tests are allowed? | Build, configuration, container state, isolation and network paths; no HTTP request, query or Bedrock call | requirement, you |
+| Is AWS deployment automation needed? | No: the tasks name a Dockerfile and a Compose file | you |
+| One Dockerfile and Compose file or several? | One of each | requirement |
 | Which containers may reach the database? | WEB and WEBSITE API | you |
+| Docker networks are two-way, so R8 cannot be enforced per direction. Reword it? | Accept the design: R8 covers connections to a service on its listening address (2026-11-30) | user |
+| May `.dockerignore` and `.env.example` from an earlier run be replaced? | Yes, replace them (2026-11-30) | user |
+| Is Docker Sandboxes the wanted fallback for gVisor? | Yes (2026-11-30) | user |
+| Run a real Docker Sandbox to verify the fallback (AC16)? | No, keep it unverified (2026-12-01) | user |
+| Does "no app files" also cover the third-party `.py` files the AWS SDK installs in the LLM API image? | No, they are allowed (2026-11-30) | user |
+| "Mysql client" in WEB? | Command-line client and PHP `mysqli` | you |
+| WEBSITE API language? | PHP | you |
 
 ## Web calls
 

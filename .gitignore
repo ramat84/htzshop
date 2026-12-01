@@ -1,2 +1,4 @@
 migration
 docs/plans/cache
+secrets/
+.env

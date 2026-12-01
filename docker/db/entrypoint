@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+secret_file="${MARIADB_ROOT_PASSWORD_FILE:-}"
+
+if [ -z "${MARIADB_ROOT_PASSWORD:-}" ] \
+    && ! { [ -f "$secret_file" ] && [ -r "$secret_file" ] && [ -s "$secret_file" ]; }; then
+    echo 'error: missing required secret db_root_password (MARIADB_ROOT_PASSWORD_FILE or MARIADB_ROOT_PASSWORD)' >&2
+    exit 1
+fi
+
+exec docker-entrypoint.sh "$@"

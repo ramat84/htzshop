@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+hex_port="$(printf '%04X' "$1")"
+
+for table in /proc/net/tcp /proc/net/tcp6; do
+    [ -r "$table" ] || continue
+    if awk -v port="$hex_port" '
+        $4 == "0A" && substr($2, index($2, ":") + 1) == port { found = 1 }
+        END { exit !found }
+    ' "$table"; then
+        exit 0
+    fi
+done
+
+exit 1
