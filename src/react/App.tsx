@@ -10,6 +10,31 @@ export interface AppProps {
     initialData: InitialPageData;
 }
 
+const searchLoadingMessages = [
+    'יצאנו לסיבוב בין המדפים 🛒',
+    'בודקים גם במדף הגבוה. הבאנו שרפרף 🪜',
+    'העגלה עם הגלגל העקום דווקא די זריזה 🛒',
+    'גם החתול של המחסן הצטרף לחיפושים 🐈',
+    'מצאנו גרב בודדה. ממשיכים לחפש 🧦',
+];
+
+function SearchLoadingMessage() {
+    const [messageIndex, setMessageIndex] = useState(0);
+
+    useEffect(() => {
+        const timer = window.setInterval(() => {
+            // Commit the new line even while the browser waits for the next page.
+            flushSync(() => {
+                setMessageIndex((index) => (index + 1) % searchLoadingMessages.length);
+            });
+        }, 3000);
+
+        return () => window.clearInterval(timer);
+    }, []);
+
+    return <p aria-hidden="true">{searchLoadingMessages[messageIndex]}</p>;
+}
+
 export default function App({ initialData }: AppProps) {
     const [inputQuery, setInputQuery] = useState(initialData.query);
     const [pendingAction, setPendingAction] = useState<'search' | 'retry' | null>(null);
@@ -122,15 +147,12 @@ export default function App({ initialData }: AppProps) {
                         </section>
 
                         {pendingAction !== null ? (
-                            <div
-                                role="status"
-                                aria-live="polite"
-                                className="mt-10 flex flex-col items-center justify-center gap-3 text-neutral-600"
-                            >
+                            <div className="mt-10 flex flex-col items-center justify-center gap-3 text-center text-base font-medium text-neutral-600">
                                 <div className="htzshop-spinner" aria-hidden="true" />
-                                <p className="text-base font-medium">
+                                <p role="status" className={pendingAction === 'search' ? 'sr-only' : undefined}>
                                     {pendingAction === 'retry' ? 'מנסים שוב...' : 'מחפשים מוצרים...'}
                                 </p>
+                                {pendingAction === 'search' && <SearchLoadingMessage />}
                             </div>
                         ) : initialData.page === 'error' ? (
                             <div

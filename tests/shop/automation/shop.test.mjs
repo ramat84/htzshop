@@ -320,7 +320,7 @@ for (const [engine, launch] of engines) {
             assert.deepEqual(await measure(), before);
         });
 
-        await scenario('a pending submission shows a loading state and history restores the form', async (page, url, _, { beforeReply }) => {
+        await scenario('a pending submission rotates its loading message and history restores the form', async (page, url, _, { beforeReply }) => {
             let release;
             let markRequested;
             const held = new Promise((resolve) => { release = resolve; });
@@ -331,21 +331,37 @@ for (const [engine, launch] of engines) {
             });
             await home(page, url);
             await enterQuery(page, 'Coffee');
+            const messageSelector = '[role=status] + p[aria-hidden=true]';
+            const updates = [];
+            await page.exposeFunction('recordLoadingMessage', (message) => { updates.push(message); });
             const navigation = page.waitForNavigation();
             try {
-                const state = await page.evaluate((submitSelector) => {
+                const state = await page.evaluate((submitSelector, messageSelector) => {
                     const button = document.querySelector(submitSelector);
                     button.form.requestSubmit(button);
+                    const message = document.querySelector(messageSelector);
+                    if (message) {
+                        new MutationObserver(() => window.recordLoadingMessage(message.textContent))
+                            .observe(message, { childList: true, characterData: true, subtree: true });
+                    }
                     return {
                         status: document.querySelector('[role=status]')?.textContent,
+                        message: message?.textContent,
                         disabled: button.disabled,
                     };
-                }, SUBMIT);
+                }, SUBMIT, messageSelector);
                 await Promise.race([
                     requested,
                     navigation.then(() => assert.fail('Search finished before the agent stand-in received the request')),
                 ]);
-                assert.deepEqual(state, { status: 'מחפשים מוצרים...', disabled: true });
+                assert.deepEqual(state, {
+                    status: 'מחפשים מוצרים...',
+                    message: 'יצאנו לסיבוב בין המדפים 🛒',
+                    disabled: true,
+                });
+                const deadline = Date.now() + 5000;
+                while (updates.length === 0 && Date.now() < deadline) await delay(50);
+                assert.equal(updates[0], 'בודקים גם במדף הגבוה. הבאנו שרפרף 🪜');
             } finally {
                 release();
                 await navigation;
