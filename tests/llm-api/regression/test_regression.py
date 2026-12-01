@@ -39,7 +39,7 @@ class ConnectionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.llm: StandIn = StandIn(search_then_select(["a"], ["P1"]))
         self.addCleanup(self.llm.close)
-        self.web: StandIn = StandIn(web_api({"id": "P1", "name": "x"}))
+        self.web: StandIn = StandIn(web_api({"id": "P1", "name": "x", "price": 1, "image_url": "/placeholder"}))
         self.addCleanup(self.web.close)
 
     def start(self, limit_concurrency: int = 128, **settings: str) -> Service:
@@ -126,7 +126,7 @@ class DisclosureTests(unittest.TestCase):
             "import llm_api.main\n"
         )
         env: dict[str, str] = clean_env()
-        del env["AWS_REGION"], env["BEDROCK_MODEL_ID"]
+        del env["ANTHROPIC_API_KEY"], env["ANTHROPIC_MODEL"]
         result: Any = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
 
@@ -139,10 +139,10 @@ class RetryTests(unittest.TestCase):
         def llm(request: Any) -> Any:
             calls.append(1)
             if len(calls) == 1:
-                return json_answer(429, {"message": "x"}, {"x-amzn-ErrorType": "ThrottlingException"})
+                return json_answer(429, {"message": "x"})
             return answer(request)
 
-        with StandIn(llm) as bedrock, StandIn(web_api({"id": "P1", "name": "x"})) as web, Service(bedrock.url, web.url) as service:
+        with StandIn(llm) as provider, StandIn(web_api({"id": "P1", "name": "x", "price": 1, "image_url": "/placeholder"})) as web, Service(provider.url, web.url) as service:
             self.assertEqual(service.search("a").status, 200)
         self.assertEqual((len(calls), web.requests), (3, [{"q": ["a"]}]))
 

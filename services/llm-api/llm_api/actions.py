@@ -75,8 +75,8 @@ def tool_specs(offered: frozenset[Tool], settings: Settings) -> list[ToolSpec]:
     specs: dict[Tool, ToolSpec] = {
         Tool.SEARCH: _tool_spec(
             Tool.SEARCH,
-            "Search the catalog by full text. A product matches when it matches any of the "
-            "terms. All matches come back in one list.",
+            "Search the catalog by keyword. Terms are tried together first. "
+            "If there are no combined matches, individual terms may be tried.",
             {"terms": _string_list(1, settings.max_terms_per_step)},
         ),
         Tool.SELECT: _tool_spec(
@@ -133,7 +133,7 @@ def parse_action(
     uses: list[JsonValue] = [
         block["toolUse"] for block in answer.content if "toolUse" in block
     ]
-    match uses[:1]:
+    match uses:
         case [{"toolUseId": str(use_id), "name": str(name), "input": dict(arguments)}] if (
             name in offered and TOOL_USE_ID.fullmatch(use_id)
         ):
@@ -152,7 +152,7 @@ def _parse_input(
     match tool, arguments:
         case Tool.SEARCH, {"terms": list(entries)} if len(arguments) == 1:
             carried: list[ContentBlock] = [
-                block for block in answer.content if "reasoningContent" in block
+                block for block in answer.content if "text" in block
             ]
             return Search(_terms(entries, settings.max_terms_per_step), use_id, carried)
         case Tool.SELECT, {"product_ids": list(entries)} if len(arguments) == 1:
@@ -212,4 +212,4 @@ def _tool_spec(tool: Tool, description: str, properties: dict[str, JsonValue]) -
 
 
 def _unusable() -> ServiceError:
-    return ServiceError(Reason.LLM_UNUSABLE, retryable=True)
+    return ServiceError(Reason.LLM_UNUSABLE)

@@ -59,7 +59,7 @@ class _Run:
         )
         self._calls_left: int = settings.max_llm_calls
         self._searches_left: int = settings.max_searches
-        self._searched_terms: set[str] = set()
+        self._searched_queries: set[tuple[str, ...]] = set()
         self._has_searched: bool = False
         self._retry_left: bool = True
 
@@ -114,19 +114,28 @@ class _Run:
 
     async def _search(self, action: Search) -> None:
         self._has_searched = True
-        new_terms: tuple[str, ...] = tuple(
-            term for term in action.terms if term.casefold() not in self._searched_terms
-        )
         found: list[Product] = []
-        if new_terms:
-            self._searched_terms.update(term.casefold() for term in new_terms)
-            self._searches_left -= 1
-            found = await self._search_terms(new_terms)
+        if tuple(term.casefold() for term in action.terms) not in self._searched_queries:
+            found = await self._search_terms(action.terms)
         self._messages += search_exchange(
             action, self._candidates.add(found), self._searches_left
         )
 
     async def _search_terms(self, terms: tuple[str, ...]) -> list[Product]:
+        found: list[Product] = await self._lookup(terms)
+        if found or len(terms) == 1:
+            return found
+        reserve: int = int(self._calls_left > 1)
+        unsearched: list[str] = [
+            term for term in terms if (term.casefold(),) not in self._searched_queries
+        ]
+        for term in unsearched[:max(0, self._searches_left - reserve)]:
+            found.extend(await self._lookup((term,)))
+        return found
+
+    async def _lookup(self, terms: tuple[str, ...]) -> list[Product]:
+        self._searches_left -= 1
+        self._searched_queries.add(tuple(term.casefold() for term in terms))
         try:
             return await self._call_web_api(terms)
         except ServiceError as error:

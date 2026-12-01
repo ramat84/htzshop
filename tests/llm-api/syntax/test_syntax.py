@@ -16,7 +16,7 @@ MODULES: set[str] = {
     "request_log", "web_api", "llm", "actions", "candidates", "agent", "boundary", "app", "main",
 }
 IMPORTS: set[str] = {
-    "array", "asyncio", "boto3", "botocore", "collections", "concurrent", "contextlib", "dataclasses", "datetime",
+    "array", "asyncio", "collections", "contextlib", "dataclasses", "datetime",
     "enum", "fastapi", "hashlib", "httpx2", "ipaddress", "itertools", "json", "llm_api", "logging", "math", "os",
     "re", "secrets", "starlette", "sys", "threading", "time", "typing", "unicodedata", "urllib", "uuid",
 }
@@ -88,9 +88,9 @@ class SyntaxTests(unittest.TestCase):
         entries: dict[str, str] = dict(re.findall(pattern, (SERVICE_DIR / "requirements.txt").read_text(), re.M))
         container: str = (REPOSITORY / "docker" / "llm-api" / "requirements.txt").read_text()
         expected: dict[str, str] = dict(re.findall(pattern, container + "\n", re.M))
-        self.assertEqual(len(entries), 24)
-        self.assertEqual({name: entries.get(name) for name in expected}, expected)
-        self.assertEqual(len(expected), 7)
+        self.assertEqual(len(entries), 17)
+        self.assertEqual(entries, expected)
+        self.assertNotRegex(container, r"(?im)^(boto3|botocore)==")
 
     def test_no_secret_or_second_package_definition(self) -> None:
         for path in SERVICE_DIR.rglob("*"):
@@ -101,6 +101,9 @@ class SyntaxTests(unittest.TestCase):
     def test_documentation_uses_uv_and_no_pip_or_venv(self) -> None:
         text: str = DOCUMENT.read_text("utf-8")
         commands: str = "\n".join(re.findall(r"```(?:bash|sh)\n(.*?)```", text, re.S))
-        self.assertIn("uv pip sync", commands)
-        self.assertIn("uv venv", commands)
+        self.assertIn("./services/llm-api/serve.sh dev", text)
+        launcher: str = (SERVICE_DIR / "serve.sh").read_text("utf-8")
+        self.assertIn("uv pip sync", launcher)
+        self.assertIn("--require-hashes", launcher)
+        self.assertIn("uv venv", launcher)
         self.assertNotRegex(commands, r"(?<!uv )\bpip install|-m venv|-m pip")

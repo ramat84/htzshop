@@ -31,13 +31,8 @@ def clean_env(overrides: Mapping[str, str] | None = None) -> dict[str, str]:
         "PATH": os.environ.get("PATH", ""),
         "PYTHONPATH": str(SERVICE_DIR),
         "PYTHONDONTWRITEBYTECODE": "1",
-        "AWS_ACCESS_KEY_ID": "test",
-        "AWS_SECRET_ACCESS_KEY": "test",
-        "AWS_EC2_METADATA_DISABLED": "true",
-        "AWS_CONFIG_FILE": "/dev/null",
-        "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
-        "AWS_REGION": "us-east-1",
-        "BEDROCK_MODEL_ID": "test.model-v1:0",
+        "ANTHROPIC_API_KEY": "test-key",
+        "ANTHROPIC_MODEL": "test-model",
     }
     env.update(overrides or {})
     return env
@@ -81,7 +76,7 @@ def not_found() -> Answer:
 
 
 def tool_answer(name: str, arguments: Json, use_id: str = "use-1") -> Answer:
-    content: list[Json] = [{"toolUse": {"toolUseId": use_id, "name": name, "input": arguments}}]
+    content: list[Json] = [{"type": "tool_use", "id": use_id, "name": name, "input": arguments}]
     return llm_answer(content, "tool_use")
 
 
@@ -89,10 +84,9 @@ def llm_answer(content: Sequence[Json], stop_reason: str) -> Answer:
     return json_answer(
         200,
         {
-            "output": {"message": {"role": "assistant", "content": list(content)}},
-            "stopReason": stop_reason,
-            "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
-            "metrics": {"latencyMs": 1},
+            "role": "assistant",
+            "content": list(content),
+            "stop_reason": stop_reason,
         },
     )
 
@@ -189,7 +183,7 @@ def free_port() -> int:
 class Service:
     def __init__(
         self,
-        llm_url: str,
+        llm_url: str | None,
         web_api_url: str,
         settings: Mapping[str, str] | None = None,
         limit_concurrency: int = 128,
@@ -200,7 +194,8 @@ class Service:
         self._stderr: Path = self._directory / "stderr"
         env: dict[str, str] = clean_env(
             {
-                "AWS_ENDPOINT_URL_BEDROCK_RUNTIME": llm_url,
+                "TEST_LLM_URL": llm_url or "",
+                "PYTHONPATH": os.pathsep.join((str(SERVICE_DIR), str(Path(__file__).parent))),
                 "WEB_API_BASE_URL": web_api_url,
                 "LLM_API_CLIENT_RATE_PER_MINUTE": "6000",
                 "LLM_API_CLIENT_RATE_BURST": "1000",
@@ -209,11 +204,12 @@ class Service:
                 **(settings or {}),
             }
         )
+        factory: str = "test_factory:create" if llm_url is not None else "llm_api.main:create"
         with self._stdout.open("wb") as out, self._stderr.open("wb") as err:
             self.process: subprocess.Popen[bytes] = subprocess.Popen(
                 [
                     sys.executable, "-P", "-m", "uvicorn",
-                    "--app-dir", str(SERVICE_DIR), "--factory", "llm_api.main:create",
+                    "--app-dir", str(SERVICE_DIR), "--factory", factory,
                     "--host", "127.0.0.1", "--port", str(self.port), "--workers", "1",
                     "--http", "h11", "--ws", "none", "--no-proxy-headers",
                     "--no-server-header", "--no-access-log", "--log-level", "warning",

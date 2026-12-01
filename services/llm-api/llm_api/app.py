@@ -1,7 +1,7 @@
 import asyncio
 import secrets
 import time
-from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, Final
 
@@ -15,6 +15,7 @@ from starlette.types import ASGIApp, Message, Receive
 from llm_api.agent import AgentResult, SearchAgent
 from llm_api.boundary import (
     CONTEXT_KEY,
+    HEALTH_PATH,
     RETRY_AFTER_SECONDS,
     Boundary,
     RequestContext,
@@ -23,11 +24,11 @@ from llm_api.boundary import (
 )
 from llm_api.errors import ApiError, ClientDisconnected, Reason, ServiceError
 from llm_api.limits import Capacity, CircuitBreaker, ClientRateLimiter, TokenBuckets
-from llm_api.llm import BedrockLlm, Llm
-from llm_api.messages import AnswerTooLarge, Outcome, envelope
+from llm_api.llm import ClaudeLlm, Llm, OpenAiCompatibleLlm
+from llm_api.messages import AnswerTooLarge, Outcome, envelope, public_product
 from llm_api.request_body import check_content_headers, parse_query, read_body
 from llm_api.request_log import RequestLog, RequestStats
-from llm_api.settings import Settings
+from llm_api.settings import Provider, Settings
 from llm_api.text import filter_text
 from llm_api.web_api import HttpWebApi, Product, WebApi
 
@@ -52,15 +53,22 @@ def create_app(
     def breaker() -> CircuitBreaker:
         return CircuitBreaker(settings.breaker_failures, settings.breaker_seconds, clock)
 
+    if llm is None:
+        match settings.provider:
+            case Provider.ANTHROPIC:
+                llm = ClaudeLlm(settings, breaker())
+            case Provider.OPENAI_COMPATIBLE:
+                llm = OpenAiCompatibleLlm(settings, breaker())
     service: _Service = _Service(
         settings,
-        llm or BedrockLlm(settings, breaker()),
+        llm,
         web_api
         or HttpWebApi(
             settings.web_api_base_url,
             settings.web_api_timeout_seconds,
             settings.web_api_connections,
             breaker(),
+            retrieval=llm is not None,
         ),
         clock,
     )
@@ -80,11 +88,14 @@ def create_app(
 
 class _Service:
     def __init__(
-        self, settings: Settings, llm: Llm, web_api: WebApi, clock: Callable[[], float]
+        self, settings: Settings, llm: Llm | None, web_api: WebApi, clock: Callable[[], float]
     ) -> None:
-        self._llm: Llm = llm
+        self._llm: Llm | None = llm
         self._web_api: WebApi = web_api
-        self._agent: SearchAgent = SearchAgent(llm, web_api, settings)
+        self._agent: SearchAgent | None = (
+            SearchAgent(llm, web_api, settings) if llm is not None else None
+        )
+        self._max_results: int = settings.max_results
         self._search_slots: Capacity = Capacity(settings.max_concurrent_searches)
         self._global_limiter: TokenBuckets = TokenBuckets(
             1, settings.global_rate_per_minute, settings.global_rate_burst, clock
@@ -94,35 +105,56 @@ class _Service:
         context: RequestContext = _context(request)
         check_content_headers(request.scope["headers"])
         body: bytes = await read_body(request.receive, context.body_deadline)
-        query: str = filter_text(parse_query(body))
+        original_query: str = parse_query(body)
+        query: str = filter_text(original_query)
         if not query:
             raise ApiError(Outcome.IRRELEVANT, Reason.EMPTY_QUERY)
-        result: AgentResult = await self._run_agent(query, request.receive, context.stats)
+        result: AgentResult = await self._run_search(
+            query, original_query, request.receive, context.stats
+        )
         try:
-            response: Response = _response(result.outcome, results=result.products)
-        except AnswerTooLarge as error:
+            response: Response = _response(
+                result.outcome,
+                results=[public_product(product) for product in result.products],
+            )
+        except (AnswerTooLarge, ValueError) as error:
             raise ServiceError(Reason.WEB_API_INVALID) from error
         context.stats.reason = RESULT_REASONS[result.outcome]
         return response
 
     async def close(self) -> None:
-        self._llm.close()
-        await self._web_api.close()
+        try:
+            if self._llm is not None:
+                closing: Awaitable[None] | None = self._llm.close()
+                if closing is not None:
+                    await closing
+        finally:
+            await self._web_api.close()
 
-    async def _run_agent(
-        self, query: str, receive: Receive, stats: RequestStats
+    async def _run_search(
+        self, query: str, original_query: str, receive: Receive, stats: RequestStats
     ) -> AgentResult:
         if not self._search_slots.try_acquire():
             raise _overloaded(Reason.CONCURRENCY)
         try:
-            if not self._llm.has_free_worker():
+            if self._llm is not None and not self._llm.has_free_worker():
                 raise _overloaded(Reason.WORKERS)
             wait: int = self._global_limiter.take(GLOBAL_SLOT)
             if wait:
                 raise ApiError(Outcome.RATE_LIMITED, Reason.GLOBAL_RATE, retry_after=wait)
-            return await _until_disconnect(self._agent.search(query, stats), receive)
+            work: Coroutine[Any, Any, AgentResult] = (
+                self._agent.search(query, stats)
+                if self._agent is not None
+                else self._keyword_search(original_query, stats)
+            )
+            return await _until_disconnect(work, receive)
         finally:
             self._search_slots.release()
+
+    async def _keyword_search(self, query: str, stats: RequestStats) -> AgentResult:
+        stats.searches += 1
+        products: list[Product] = (await self._web_api.search((query,)))[: self._max_results]
+        return AgentResult(Outcome.FOUND if products else Outcome.NO_RESULTS, products)
 
 
 def _create_routes(service: _Service) -> FastAPI:
@@ -160,6 +192,11 @@ def _create_routes(service: _Service) -> FastAPI:
     @app.post(ENDPOINT_PATH)
     async def agent_search(request: Request) -> Response:
         return await service.search(request)
+
+    @app.get(HEALTH_PATH)
+    async def health(request: Request) -> Response:
+        _context(request).stats.reason = Reason.OK
+        return Response(b'{"status":"ok"}')
 
     return app
 
@@ -201,7 +238,9 @@ async def _answer_http_error(request: Request, error: Exception) -> Response:
             refusal = ApiError(Outcome.UNKNOWN_PATH, Reason.PATH)
         case 405:
             refusal = ApiError(
-                Outcome.METHOD_NOT_ALLOWED, Reason.METHOD, allow=ALLOWED_METHOD
+                Outcome.METHOD_NOT_ALLOWED,
+                Reason.METHOD,
+                allow="GET" if request.scope["path"] == HEALTH_PATH else ALLOWED_METHOD,
             )
         case _:
             refusal = ApiError(Outcome.SERVER_ERROR, Reason.INTERNAL)

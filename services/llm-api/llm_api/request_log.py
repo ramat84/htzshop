@@ -11,10 +11,6 @@ from llm_api.errors import Reason
 
 LOGGER_NAME: Final[str] = "llm_api"
 SILENT_LOGGERS: Final[tuple[str, ...]] = (
-    "botocore",
-    "boto3",
-    "urllib3",
-    "s3transfer",
     "httpx2",
     "httpcore2",
     "asyncio",

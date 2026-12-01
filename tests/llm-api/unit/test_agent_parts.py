@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import threading
 import time
 import unittest
-from collections.abc import Callable
 from typing import Any
 
 import httpx2
@@ -16,7 +14,7 @@ from llm_api.agent import SearchAgent
 from llm_api.candidates import Candidates
 from llm_api.errors import Reason, ServiceError
 from llm_api.limits import CircuitBreaker
-from llm_api.llm import BedrockLlm, LlmAnswer
+from llm_api.llm import ClaudeLlm, LlmAnswer
 from llm_api.messages import Outcome
 from llm_api.request_log import RequestStats
 from llm_api.settings import Settings, load_settings
@@ -66,6 +64,7 @@ class ParseActionTests(unittest.TestCase):
             use("search_products", {"terms": ["a"], "x": 1}), use("select_products", {"ids": []}),
             use("reject_query", {"x": 1}), use("search_products", {"terms": ["a"]}, "max_tokens"),
             use("search_products", {"terms": ["a"]}, use_id="bad id"),
+            LlmAnswer("tool_use", search("a").content + reject().content),
         ]
         for answer in cases:
             with self.subTest(answer=answer), self.assertRaises(ServiceError) as caught:
@@ -151,7 +150,7 @@ class WebApiTests(unittest.TestCase):
                     parse_answer(200, body)
 
     def test_product_key_accepts_only_usable_ids(self) -> None:
-        for value, key in (("P-1_a", "P-1_a"), (0, "0"), (2**63 - 1, str(2**63 - 1)), ("", None), ("a b", None), ("a" * 65, None), (-1, None), (2**63, None), (True, None), (1.5, None), (None, None)):
+        for value, key in (("P-1_a", "P-1_a"), (0, "0"), (2**63 - 1, str(2**63 - 1)), ("", None), ("a b", None), ("a" * 65, None), (-1, "-1"), (-2**63, str(-2**63)), (-2**63 - 1, None), (2**63, None), (True, None), (1.5, None), (None, None)):
             self.assertEqual(product_key({"id": value}), key, value)
 
     def test_request_is_one_array_to_the_fixed_path(self) -> None:
@@ -179,51 +178,37 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(seen, ["http://web/api/products/search"])
 
 
-class BedrockClient:
-    def __init__(self, work: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
-        self.work: Callable[[dict[str, Any]], dict[str, Any]] = work
+class LlmTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancellation_closes_provider_call_and_releases_worker(self) -> None:
+        started: asyncio.Event = asyncio.Event()
+        stopped: asyncio.Event = asyncio.Event()
 
-    def converse(self, **request: Any) -> dict[str, Any]:
-        return self.work(request)
-
-
-class LlmTests(unittest.TestCase):
-    def test_abandoned_call_keeps_its_worker_until_the_thread_ends(self) -> None:
-        release: threading.Event = threading.Event()
-        started: threading.Event = threading.Event()
-
-        def work(_: dict[str, Any]) -> dict[str, Any]:
+        async def work(_: httpx2.Request) -> httpx2.Response:
             started.set()
-            release.wait(10)
-            return {"stopReason": "end_turn", "output": {"message": {"content": []}}}
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+            raise AssertionError("provider call should have been cancelled")
 
-        llm: BedrockLlm = BedrockLlm(
-            settings(LLM_API_LLM_WORKERS="1", LLM_API_MAX_CONCURRENT_SEARCHES="1"), breaker(),
-            lambda: BedrockClient(work),
+        llm: ClaudeLlm = ClaudeLlm(
+            settings(LLM_API_LLM_WORKERS="1", LLM_API_MAX_CONCURRENT_SEARCHES="1"),
+            breaker(),
+            httpx2.MockTransport(work),
         )
-
-        async def run() -> tuple[bool, str, bool]:
-            task: asyncio.Task[Any] = asyncio.create_task(llm.converse("s", [], []))
-            await asyncio.to_thread(started.wait, 5)
+        self.addAsyncCleanup(llm.close)
+        task: asyncio.Task[LlmAnswer] = asyncio.create_task(llm.converse("s", [], []))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            self.assertFalse(llm.has_free_worker())
+            with self.assertRaises(ServiceError) as caught:
+                await llm.converse("s", [], [])
+            self.assertEqual(caught.exception.reason, Reason.WORKERS)
+        finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-            free: bool = llm.has_free_worker()
-            reason: str = ""
-            try:
-                await llm.converse("s", [], [])
-            except ServiceError as error:
-                reason = error.reason
-            release.set()
-            end: float = time.monotonic() + 5
-            while not llm.has_free_worker() and time.monotonic() < end:
-                await asyncio.sleep(0.01)
-            return free, reason, llm.has_free_worker()
-
-        try:
-            self.assertEqual(asyncio.run(run()), (False, "workers", True))
-        finally:
-            release.set()
-            llm.close()
+        self.assertTrue(stopped.is_set())
+        self.assertTrue(llm.has_free_worker())
 
 
 class ScriptedLlm:
@@ -312,7 +297,7 @@ class AgentTests(unittest.TestCase):
         llm, web = ScriptedLlm(search("a"), select("P1")), ScriptedWebApi(lost, [P1])
         self.assertEqual(self._run(llm, web), (Outcome.FOUND, [P1]))
         self.assertEqual(web.calls, [("a",), ("a",)])
-        llm2 = ScriptedLlm(LlmAnswer("end_turn", []), search("a"))
+        llm2 = ScriptedLlm(ServiceError(Reason.LLM_UNAVAILABLE, retryable=True), search("a"))
         self._fails(llm2, ScriptedWebApi(lost), Reason.WEB_API_UNAVAILABLE)
 
     def test_hostile_text_stays_inside_data_fields(self) -> None:

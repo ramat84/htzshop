@@ -1,6 +1,7 @@
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import StrEnum
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_network
 from typing import Final
 
@@ -11,7 +12,6 @@ MAX_PORT: Final[int] = 65535
 DEFAULT_WEB_API_BASE_URL: Final[str] = "http://website-api:8080"
 DEFAULT_ALLOWED_HOSTS: Final[str] = "llm-api,localhost,127.0.0.1"
 
-REGION: Final[re.Pattern[str]] = re.compile(r"(?=.{1,32}\Z)[a-z]{2}(-[a-z0-9]+){1,4}")
 MODEL_ID: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,2047}")
 INTEGER: Final[re.Pattern[str]] = re.compile(r"[0-9]{1,6}")
 HOST_LABEL: Final[re.Pattern[str]] = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
@@ -19,6 +19,11 @@ CIDR: Final[re.Pattern[str]] = re.compile(r"[0-9A-Fa-f:.]{2,45}/[0-9]{1,3}")
 BASE_URL: Final[re.Pattern[str]] = re.compile(
     r"https?://(?:\[(?P<ipv6>[0-9a-f:.]{2,45})\]|(?P<host>[a-z0-9.-]{1,253}))"
     r"(?::(?P<port>[0-9]{1,5}))?/?",
+    re.ASCII | re.IGNORECASE,
+)
+COMPATIBLE_URL: Final[re.Pattern[str]] = re.compile(
+    r"https://(?:\[(?P<ipv6>[0-9a-f:.]{2,45})\]|(?P<host>[a-z0-9.-]{1,253}))"
+    r"(?::(?P<port>[0-9]{1,5}))?(?P<path>(?:/[a-z0-9_.~-]+)*/?)",
     re.ASCII | re.IGNORECASE,
 )
 
@@ -29,11 +34,18 @@ class SettingsError(Exception):
     pass
 
 
+class Provider(StrEnum):
+    ANTHROPIC = "anthropic"
+    OPENAI_COMPATIBLE = "openai-compatible"
+    KEYWORD = "keyword"
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
-    aws_region: str
-    bedrock_model_id: str
-    aws_endpoint_url_bedrock_runtime: str | None
+    provider: Provider
+    provider_model: str
+    provider_api_key: str = field(repr=False)
+    compatible_base_url: str
     web_api_base_url: str
     allowed_hosts: frozenset[str]
     trusted_proxies: tuple[IPNetwork, ...]
@@ -68,17 +80,12 @@ def load_settings(environ: Mapping[str, str]) -> Settings:
             raise _invalid(name, f"must be an integer from {low} to {high}")
         return int(value)
 
+    provider, model, key, base_url = _provider_settings(environ)
     settings: Settings = Settings(
-        aws_region=_required(
-            environ, "AWS_REGION", REGION, "must be a region name of at most 32 characters"
-        ),
-        bedrock_model_id=_required(
-            environ, "BEDROCK_MODEL_ID", MODEL_ID, "must be a model id or ARN"
-        ),
-        aws_endpoint_url_bedrock_runtime=_base_url(
-            environ, "AWS_ENDPOINT_URL_BEDROCK_RUNTIME", ""
-        )
-        or None,
+        provider=provider,
+        provider_model=model,
+        provider_api_key=key,
+        compatible_base_url=base_url,
         web_api_base_url=_base_url(environ, "WEB_API_BASE_URL", DEFAULT_WEB_API_BASE_URL),
         allowed_hosts=_allowed_hosts(environ),
         trusted_proxies=_trusted_proxies(environ),
@@ -119,15 +126,53 @@ def _invalid(name: str, rule: str) -> SettingsError:
     return SettingsError(f"invalid setting {name}: {rule}")
 
 
-def _required(
-    environ: Mapping[str, str], name: str, pattern: re.Pattern[str], rule: str
-) -> str:
-    value: str = environ.get(name, "")
-    if not value:
-        raise SettingsError(f"missing required setting {name}")
-    if not pattern.fullmatch(value):
-        raise _invalid(name, rule)
-    return value
+def _provider_settings(
+    environ: Mapping[str, str],
+) -> tuple[Provider, str, str, str]:
+    selected: str = environ.get("LLM_PROVIDER", "")
+    if not selected:
+        selected = (
+            Provider.ANTHROPIC
+            if environ.get("ANTHROPIC_API_KEY") or environ.get("ANTHROPIC_MODEL")
+            else Provider.KEYWORD
+        )
+    try:
+        provider: Provider = Provider(selected)
+    except ValueError:
+        raise SettingsError("LLM_PROVIDER") from None
+
+    match provider:
+        case Provider.KEYWORD:
+            return provider, "", "", ""
+        case Provider.ANTHROPIC:
+            model_name, key_name = "ANTHROPIC_MODEL", "ANTHROPIC_API_KEY"
+            base_url: str = ""
+        case Provider.OPENAI_COMPATIBLE:
+            model_name, key_name = "OPENAI_COMPATIBLE_MODEL", "OPENAI_COMPATIBLE_API_KEY"
+            base_url = _compatible_url(environ.get("OPENAI_COMPATIBLE_BASE_URL", ""))
+    model: str = environ.get(model_name, "")
+    key: str = environ.get(key_name, "")
+    if not MODEL_ID.fullmatch(model):
+        raise SettingsError(model_name)
+    if (
+        (provider is Provider.ANTHROPIC and not key)
+        or len(key) > 4096
+        or any(not 33 <= ord(character) <= 126 for character in key)
+    ):
+        raise SettingsError(key_name)
+    return provider, model, key, base_url
+
+
+def _compatible_url(value: str) -> str:
+    match: re.Match[str] | None = COMPATIBLE_URL.fullmatch(value)
+    if (
+        len(value) > 2048
+        or match is None
+        or not _is_authority(match["host"], match["ipv6"], match["port"])
+        or any(segment in (".", "..") for segment in match["path"].split("/"))
+    ):
+        raise SettingsError("OPENAI_COMPATIBLE_BASE_URL")
+    return value.removesuffix("/")
 
 
 def _base_url(environ: Mapping[str, str], name: str, default: str) -> str:

@@ -16,6 +16,8 @@ from llm_api.request_log import RequestLog, RequestStats
 from llm_api.settings import Settings
 
 CONTEXT_KEY: Final[str] = "llm_api.context"
+HEALTH_PATH: Final[str] = "/healthz"
+HEALTH_HOST: Final[frozenset[str]] = frozenset({"llm-api"})
 RETRY_AFTER_SECONDS: Final[int] = 2
 ERROR_SEND_SECONDS: Final[int] = 2
 POLICY_VIOLATION: Final[int] = 1008
@@ -117,14 +119,19 @@ class Boundary:
             self._write_log(stats, exchange.status)
 
     def _admit(self, scope: Scope) -> None:
-        if not is_allowed_host(scope["headers"], self._settings.allowed_hosts):
+        health: bool = scope["path"] == HEALTH_PATH and scope["method"] == "GET"
+        allowed: frozenset[str] = self._settings.allowed_hosts
+        if health:
+            allowed = allowed | HEALTH_HOST
+        if not is_allowed_host(scope["headers"], allowed):
             raise ApiError(Outcome.UNKNOWN_PATH, Reason.HOST)
-        peer: str | None = (scope.get("client") or (None, None))[0]
-        wait: int = self._client_limiter.take(
-            client_address(peer, scope["headers"], self._settings.trusted_proxies)
-        )
-        if wait:
-            raise ApiError(Outcome.RATE_LIMITED, Reason.CLIENT_RATE, retry_after=wait)
+        if not health:
+            peer: str | None = (scope.get("client") or (None, None))[0]
+            wait: int = self._client_limiter.take(
+                client_address(peer, scope["headers"], self._settings.trusted_proxies)
+            )
+            if wait:
+                raise ApiError(Outcome.RATE_LIMITED, Reason.CLIENT_RATE, retry_after=wait)
         if not self._open_requests.try_acquire():
             raise ApiError(
                 Outcome.OVERLOADED, Reason.OPEN_REQUESTS, retry_after=RETRY_AFTER_SECONDS

@@ -77,6 +77,16 @@ def envelope(outcome: Outcome, results: Sequence[Product] = ()) -> bytes:
     return empty.removesuffix(RESULTS_END) + products + RESULTS_END
 
 
+def public_product(product: Product) -> Product:
+    match product:
+        case {"id": int() | str(), "name": str(), "price": int(), "image_url": str()} if (
+            not isinstance(product["id"], bool) and not isinstance(product["price"], bool)
+        ):
+            return {field: product[field] for field in ("id", "name", "price", "image_url")}
+        case _:
+            raise ValueError
+
+
 def _fitting_products(results: Sequence[Product], limit: int) -> bytes:
     encoded: list[bytes] = []
     size: int = -len(SEPARATOR)

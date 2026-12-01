@@ -45,6 +45,8 @@ class HttpWebApi:
         connections: int,
         breaker: CircuitBreaker,
         transport: httpx2.AsyncBaseTransport | None = None,
+        *,
+        retrieval: bool = True,
     ) -> None:
         self._url: str = base_url + SEARCH_PATH
         self._timeout_seconds: int = timeout_seconds
@@ -52,6 +54,9 @@ class HttpWebApi:
         self._breaker: CircuitBreaker = breaker
         self._transport: httpx2.AsyncBaseTransport | None = transport
         self._slots: asyncio.Semaphore = asyncio.Semaphore(connections)
+        self._headers: dict[str, str] = (
+            {**REQUEST_HEADERS, "X-HTZShop-Retrieval": "1"} if retrieval else REQUEST_HEADERS
+        )
 
     async def search(self, terms: tuple[str, ...]) -> list[Product]:
         try:
@@ -82,7 +87,7 @@ class HttpWebApi:
         request: httpx2.Request = httpx2.Request(
             "POST",
             self._url,
-            headers=REQUEST_HEADERS,
+            headers=self._headers,
             content=json.dumps({"q": terms}, ensure_ascii=False).encode(),
             extensions={
                 "timeout": {
@@ -137,7 +142,7 @@ def product_key(product: Product) -> str | None:
     match product.get("id"):
         case bool():
             return None
-        case int(number) if 0 <= number <= MAX_INTEGER_ID:
+        case int(number) if -MAX_INTEGER_ID - 1 <= number <= MAX_INTEGER_ID:
             return str(number)
         case str(text) if TEXT_ID.fullmatch(text):
             return text

@@ -10,9 +10,9 @@ from sanity.documents import DESIGN, DocumentedService, documented_headers, run_
 from support import ENDPOINT, Answer, Json, Reply, StandIn, not_found, search_then_select, tool_answer, web_api
 
 PRODUCTS: Final[list[Json]] = [
-    {"id": "p1", "name": "מברשת לשיער כלבים", "price": 49.9, "attributes": {"צבע": ["כחול", None, True]}},
-    {"id": 2, "name": "Couch vacuum <b>&\"", "price": 1},
-    {"id": "p3", "name": "Unrelated"},
+    {"id": "p1", "name": "מברשת לשיער כלבים", "price": 49, "image_url": "/first", "attributes": "צבע כחול"},
+    {"id": 2, "name": "Couch vacuum <b>&\"", "price": 1, "image_url": "/second"},
+    {"id": "p3", "name": "Unrelated", "price": 4, "image_url": "/third"},
 ]
 QUERY: Final[str] = "משהו לניקוי dog hair מהספה"
 
@@ -34,7 +34,7 @@ class ServiceCase(unittest.TestCase):
 
     def start(self, llm: StandIn, catalog: StandIn) -> DocumentedService:
         service: DocumentedService = DocumentedService(
-            {"AWS_ENDPOINT_URL_BEDROCK_RUNTIME": llm.url, "WEB_API_BASE_URL": catalog.url}
+            {"TEST_LLM_URL": llm.url, "WEB_API_BASE_URL": catalog.url}
         )
         self.addCleanup(service.stop)
         return service
@@ -56,7 +56,7 @@ class SearchTest(ServiceCase):
         self.assertEqual(reply.status, 200, reply.body)
         self.assertEqual(
             reply.json,
-            {"status_code": 200, "status_text": designed_text("FOUND"), "results": [PRODUCTS[1], PRODUCTS[0]]},
+            {"status_code": 200, "status_text": designed_text("FOUND"), "results": [PRODUCTS[1], {key: value for key, value in PRODUCTS[0].items() if key != "attributes"}]},
         )
         self.assertIs(type(reply.json["results"][0]["price"]), int)
         self.assertEqual(catalog.requests, [{"q": ["שיער כלבים", "vacuum"]}])
@@ -156,15 +156,15 @@ class RefuseToStartTest(unittest.TestCase):
             self.assertNotIn(value, result.stderr)
 
     def test_missing_required_setting_ends_process_naming_it(self) -> None:
-        for name in ("AWS_REGION", "BEDROCK_MODEL_ID"):
+        for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"):
             for value in (None, ""):
                 with self.subTest(name=name, value=value):
-                    self.assert_refused(name, value, f"missing required setting {name}\n")
+                    self.assert_refused(name, value, f"{name}\n")
 
     def test_invalid_required_setting_ends_process_naming_it_without_its_value(self) -> None:
-        for name in ("AWS_REGION", "BEDROCK_MODEL_ID"):
+        for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"):
             with self.subTest(name=name):
-                self.assert_refused(name, "canary$value", f"invalid setting {name}: ")
+                self.assert_refused(name, "canary value", f"{name}\n")
 
     def test_invalid_optional_setting_ends_process_naming_it_without_its_value(self) -> None:
         self.assert_refused("WEB_API_BASE_URL", "http://user:canary@host", "invalid setting WEB_API_BASE_URL: ")

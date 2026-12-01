@@ -53,7 +53,7 @@ class SettingsTests(unittest.TestCase):
         )
 
     def test_missing_required_setting_is_named(self) -> None:
-        for name in ("AWS_REGION", "BEDROCK_MODEL_ID"):
+        for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"):
             with self.subTest(name=name), self.assertRaisesRegex(SettingsError, name):
                 load_settings(clean_env({name: ""}))
 
@@ -69,10 +69,10 @@ class SettingsTests(unittest.TestCase):
 
     def test_invalid_texts_are_refused_without_echoing_the_value(self) -> None:
         cases: dict[str, str] = {
-            "AWS_REGION": "Secret Region!",
-            "BEDROCK_MODEL_ID": "secret model",
+            "ANTHROPIC_API_KEY": "Secret Region!",
+            "ANTHROPIC_MODEL": "secret model",
             "WEB_API_BASE_URL": "http://secret:pw@host",
-            "AWS_ENDPOINT_URL_BEDROCK_RUNTIME": "ftp://secret",
+            "LLM_PROVIDER": "secret-provider",
             "LLM_API_ALLOWED_HOSTS": "*.secret",
             "LLM_API_TRUSTED_PROXIES": "0.0.0.0/0",
         }

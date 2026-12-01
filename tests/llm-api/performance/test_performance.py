@@ -14,7 +14,7 @@ from support import Reply, Service, StandIn, search_then_select, web_api
 from llm_api.limits import ClientRateLimiter
 from llm_api.text import filter_text
 
-PRODUCT: dict[str, Any] = {"id": "P1", "name": "one"}
+PRODUCT: dict[str, Any] = {"id": "P1", "name": "one", "price": 1, "image_url": "/placeholder"}
 
 
 def resident_mb(service: Service) -> float:

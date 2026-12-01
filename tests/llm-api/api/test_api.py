@@ -118,11 +118,11 @@ class SearchTests(ApiCase):
         self.check(service.search("kettle"), 500)
 
     def test_llm_text_never_reaches_the_caller(self) -> None:
-        service: Service = self.start(lambda _: llm_answer([{"text": "SECRET ANSWER"}], "end_turn"))
+        service: Service = self.start(lambda _: llm_answer([{"type": "text", "text": "SECRET ANSWER"}], "end_turn"))
         reply: Reply = service.search("kettle")
         self.check(reply, 500)
         self.assertNotIn(b"SECRET", reply.body)
-        self.assertEqual(len(self.llm.requests), 2)
+        self.assertEqual(len(self.llm.requests), 1)
 
 
 class RefusalTests(ApiCase):
@@ -284,15 +284,15 @@ class DependencyTests(ApiCase):
             self.check(service.search("kettle"), 500)
         self.assertEqual(len(self.web.requests), 2)
 
-    def test_bedrock_failures_are_500_without_detail(self) -> None:
+    def test_provider_failures_are_500_without_detail(self) -> None:
         cases: dict[str, Answer] = {
-            "throttled": json_answer(429, {"message": "SECRET"}, {"x-amzn-ErrorType": "ThrottlingException"}),
-            "denied": json_answer(403, {"message": "SECRET"}, {"x-amzn-ErrorType": "AccessDeniedException"}),
-            "server": json_answer(500, {"message": "SECRET"}, {"x-amzn-ErrorType": "InternalServerException"}),
+            "throttled": json_answer(429, {"message": "SECRET"}),
+            "denied": json_answer(403, {"message": "SECRET"}),
+            "server": json_answer(500, {"message": "SECRET"}),
             "shape": json_answer(200, {"SECRET": 1}),
             "broken": (200, {"Content-Type": "application/json"}, b"{SECRET"),
-            "refusal": llm_answer([{"text": "SECRET"}], "guardrail_intervened"),
-            "cut": llm_answer([{"text": "SECRET"}], "max_tokens"),
+            "refusal": llm_answer([{"type": "text", "text": "SECRET"}], "guardrail_intervened"),
+            "cut": llm_answer([{"type": "text", "text": "SECRET"}], "max_tokens"),
         }
         answer: list[Answer] = []
         service: Service = self.start(lambda _: answer[0], LLM_API_BREAKER_FAILURES="50")
@@ -304,21 +304,21 @@ class DependencyTests(ApiCase):
                 self.assertNotIn(b"SECRET", reply.body)
         self.assertEqual(service.errors(), "")
 
-    def test_repeated_bedrock_failures_fail_fast_but_refusals_do_not(self) -> None:
+    def test_repeated_provider_failures_fail_fast_but_refusals_do_not(self) -> None:
         service: Service = self.start(
             lambda _: llm_answer([], "refusal"), LLM_API_BREAKER_FAILURES="2", LLM_API_BREAKER_SECONDS="300"
         )
         for _ in range(4):
             self.check(service.search("kettle"), 500)
         self.assertEqual(len(self.llm.requests), 4)
-        self.llm.answer = lambda _: json_answer(403, {"message": "x"}, {"x-amzn-ErrorType": "AccessDeniedException"})
+        self.llm.answer = lambda _: json_answer(503, {"message": "x"})
         for _ in range(4):
             self.check(service.search("kettle"), 500)
         self.assertEqual(len(self.llm.requests), 6)
 
     def test_answer_is_cut_to_the_size_limit_in_rank_order(self) -> None:
-        products: list[dict[str, Any]] = [{"id": f"L{i}", "name": f"{i}", "text": "א" * 30000} for i in range(6)]
-        products.append({"id": "L6", "name": "small"})
+        products: list[dict[str, Any]] = [{"id": f"L{i}", "name": f"{i}", "price": 1, "image_url": "א" * 30000} for i in range(6)]
+        products.append({"id": "L6", "name": "small", "price": 1, "image_url": "/placeholder"})
 
         def llm(request: Any) -> Answer:
             step: int = len(request["messages"]) // 2
@@ -338,7 +338,7 @@ class DependencyTests(ApiCase):
 class LogTests(ApiCase):
     def test_logs_hold_no_query_credential_or_forged_line(self) -> None:
         def llm(_: Any) -> Answer:
-            raise_detail: Answer = json_answer(500, {"message": "boom\nFORGED"}, {"x-amzn-ErrorType": "InternalServerException"})
+            raise_detail: Answer = json_answer(500, {"message": "boom\nFORGED"})
             return raise_detail
 
         service: Service = self.start(llm)
@@ -347,7 +347,7 @@ class LogTests(ApiCase):
         lines: list[Any] = service.log_lines(2)
         self.assertEqual({line["status"] for line in lines}, {500, 404})
         text: str = service.output() + service.errors()
-        for secret in ("sensitivequery", "FORGED", "Traceback", "AKIA", self.llm.url):
+        for secret in ("sensitivequery", "FORGED", "Traceback", "test-key", self.llm.url):
             self.assertNotIn(secret, text)
 
 

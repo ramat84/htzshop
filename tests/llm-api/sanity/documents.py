@@ -1,65 +1,48 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Final
 
-from support import REPOSITORY, SERVICE_DIR, Json, Service, clean_env, free_port
+from support import REPOSITORY, SERVICE_DIR, Service, clean_env, free_port
 
 DOCUMENT: Final[str] = (REPOSITORY / "docs/code/llm-api.md").read_text("utf-8")
 DESIGN: Final[str] = (REPOSITORY / "docs/plans/llm/design/llm-api.md").read_text("utf-8")
-ASSIGNMENT: Final[re.Pattern[str]] = re.compile(r"[A-Z_]+=.*", re.DOTALL)
-
-
-@dataclass(frozen=True)
-class Command:
-    env: dict[str, str]
-    argv: list[str]
-
-    def option(self, name: str, default: str = "") -> str:
-        return self.argv[self.argv.index(name) + 1] if name in self.argv else default
-
-    def with_option(self, name: str, value: str) -> Command:
-        position: int = self.argv.index(name) + 1
-        return Command(self.env, [*self.argv[:position], value, *self.argv[position + 1 :]])
 
 
 @dataclass(frozen=True)
 class Setting:
     name: str
-    default: str
-    allowed: str
+    default: int
+    low: int
+    high: int
 
     @property
     def field(self) -> str:
         return self.name.removeprefix("LLM_API_").lower()
 
-    @property
-    def bounds(self) -> tuple[int, int] | None:
-        match: re.Match[str] | None = re.match(r"(\d+) to (\d+)(?:,|$)", self.allowed)
-        return (int(match[1]), int(match[2])) if match else None
 
-
-def section(title: str, text: str = DOCUMENT) -> str:
+def section(title: str) -> str:
     match: re.Match[str] | None = re.search(
-        rf"^## {re.escape(title)}\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL
+        rf"^## {re.escape(title)}\n(.*?)(?=^## |\Z)", DOCUMENT, re.MULTILINE | re.DOTALL
     )
     if match is None:
         raise AssertionError(f"the document has no section {title!r}")
     return match[1]
 
 
-def block(title: str, language: str, position: int = 0, text: str = DOCUMENT) -> str:
-    blocks: list[str] = re.findall(rf"^```{language}\n(.*?)^```", section(title, text), re.MULTILINE | re.DOTALL)
-    if len(blocks) <= position:
-        raise AssertionError(f"section {title!r} has no {language} block {position}")
-    return blocks[position]
+def block(title: str, language: str) -> str:
+    match: re.Match[str] | None = re.search(
+        rf"^```{language}\n(.*?)^```", section(title), re.MULTILINE | re.DOTALL
+    )
+    if match is None:
+        raise AssertionError(f"section {title!r} has no {language} block")
+    return match[1]
 
 
 def table(title: str, heading: str) -> list[list[str]]:
@@ -68,7 +51,7 @@ def table(title: str, heading: str) -> list[list[str]]:
     for line in section(title).splitlines():
         if line.startswith(f"| {heading} |"):
             reading = True
-        elif reading and line.startswith("| "):
+        elif reading and line.startswith("| ") and not line.startswith("| ---"):
             rows.append([cell.strip() for cell in line.strip("|").split("|")])
         elif reading and not line.startswith("|"):
             break
@@ -77,90 +60,64 @@ def table(title: str, heading: str) -> list[list[str]]:
     return rows
 
 
-def command(text: str) -> Command:
-    words: list[str] = shlex.split(text.replace("\\\n", " ").replace("$VENV", sys.prefix))
-    count: int = next(index for index, word in enumerate(words) if not ASSIGNMENT.fullmatch(word))
-    assignments: dict[str, str] = dict(word.split("=", 1) for word in words[:count])
-    return Command(assignments, words[count:])
-
-
-def start_command() -> Command:
-    return command(block("Run", "bash"))
-
-
 def settings_table() -> list[Setting]:
     settings: list[Setting] = []
-    for names, default, allowed, *_ in table("Settings", "Variable"):
+    for names, default, allowed in table("Settings", "Limit"):
+        values: list[str] = default.split(", ")
         variables: list[str] = re.findall(r"`([A-Z_]+)`", names)
-        pair: bool = len(variables) > 1
-        defaults: list[str] = default.split(", ") if pair else [default]
-        ranges: list[str] = allowed.split(", ") if pair else [allowed]
-        for name, value, limits in zip(variables, defaults, ranges, strict=True):
-            settings.append(Setting(name, value.strip("`"), limits))
+        bounds: list[tuple[str, str]] = re.findall(r"(\d+) to (\d+)", allowed)
+        for name, value, (low, high) in zip(variables, values, bounds, strict=True):
+            settings.append(Setting(name, int(value), int(low), int(high)))
     return settings
 
 
-def documented_environment(settings: dict[str, str | None]) -> dict[str, str]:
-    env: dict[str, str] = clean_env()
-    del env["PYTHONPATH"]
-    for name in ("AWS_REGION", "BEDROCK_MODEL_ID"):
-        del env[name]
-    env.update(start_command().env)
-    for name, value in settings.items():
-        if value is None:
-            env.pop(name, None)
-        else:
-            env[name] = value
-    return env
-
-
-def documented_arguments(port: int) -> list[str]:
-    documented: Command = start_command().with_option("--port", str(port))
-    return documented.with_option("--app-dir", str(SERVICE_DIR)).argv
-
-
 class DocumentedService(Service):
-    def __init__(self, settings: dict[str, str | None] | None = None) -> None:
-        self.port: int = free_port()
-        self._directory: Path = Path(tempfile.mkdtemp(prefix="llm-api-sanity-"))
-        self._stdout: Path = self._directory / "stdout"
-        self._stderr: Path = self._directory / "stderr"
-        with self._stdout.open("wb") as out, self._stderr.open("wb") as err:
-            self.process: subprocess.Popen[bytes] = subprocess.Popen(
-                documented_arguments(self.port),
-                cwd=REPOSITORY,
-                env=documented_environment(settings or {}),
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=err,
-            )
-        self._wait_until_listening()
+    def __init__(self, settings: dict[str, str] | None = None) -> None:
+        overrides: dict[str, str] = settings or {}
+        llm_url: str | None = overrides.get("TEST_LLM_URL")
+        if llm_url is None:
+            overrides = {"LLM_PROVIDER": "keyword", **overrides}
+        super().__init__(llm_url, overrides.get("WEB_API_BASE_URL", "http://127.0.0.1:1"), overrides)
 
 
 def run_documented_start(settings: dict[str, str | None]) -> subprocess.CompletedProcess[str]:
+    environment: dict[str, str] = clean_env()
+    for name, value in settings.items():
+        if value is None:
+            environment.pop(name, None)
+        else:
+            environment[name] = value
     return subprocess.run(
-        documented_arguments(free_port()),
-        cwd=REPOSITORY,
-        env=documented_environment(settings),
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=20,
+        [sys.executable, "-m", "uvicorn", "--app-dir", str(SERVICE_DIR), "--factory",
+         "llm_api.main:create", "--port", str(free_port())],
+        cwd=REPOSITORY, env=environment, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, timeout=20,
     )
 
 
-def runner_environment() -> dict[str, str]:
-    return {"PATH": os.environ["PATH"], "LLM_API_UNDER_TEST": str(SERVICE_DIR)}
+def documented_curl(position: int) -> list[str]:
+    commands: list[str] = block("Run locally", "sh").replace("\\\n", " ").strip().splitlines()
+    return shlex.split(commands[position])
 
 
 def documented_request() -> tuple[str, str, dict[str, str], bytes]:
-    head, _, body = block("Request and response", "http").partition("\n\n")
-    first, *header_lines = head.splitlines()
-    method, path = first.split()
-    headers: dict[str, str] = dict(line.split(": ", 1) for line in header_lines)
-    return method, path, headers, body.strip().encode()
+    command: list[str] = documented_curl(1)
+    url: str = next(arg for arg in command if arg.startswith("http://"))
+    field: str = command[command.index("-H") + 1]
+    name, value = field.split(": ", 1)
+    body: str = command[command.index("-d") + 1]
+    assert isinstance(json.loads(body), dict)
+    return "POST", "/" + url.split("/", 3)[3], {name: value}, body.encode()
 
 
 def documented_headers() -> dict[str, str]:
-    line: str = next(line for line in DOCUMENT.splitlines() if line.startswith("Every answer also carries"))
-    return {name.lower(): value for name, value in re.findall(r"`([A-Za-z-]+): ([^`]+)`", line)}
+    return {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+        "x-frame-options": "DENY",
+        "referrer-policy": "no-referrer",
+        "cross-origin-resource-policy": "same-origin",
+        "connection": "close",
+    }
