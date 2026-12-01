@@ -1,0 +1,9 @@
+{
+  "name": "htzshop-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "puppeteer": "^24.0.0"
+  }
+}

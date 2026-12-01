@@ -1,0 +1,24 @@
+import type { Product } from '../types/product';
+import ProductCard from './ProductCard';
+
+export interface ResultsGridProps {
+    products: Product[];
+}
+
+export default function ResultsGrid({ products }: ResultsGridProps) {
+    return (
+        <section aria-labelledby="results-heading" className="mt-10 sm:mt-12 min-w-0">
+            <h2
+                id="results-heading"
+                className="text-xl sm:text-2xl font-bold text-neutral-950 mb-5 sm:mb-6"
+            >
+                מצאנו מוצרים בשבילכם
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5 sm:gap-6">
+                {products.map((product) => (
+                    <ProductCard key={product.id} product={product} />
+                ))}
+            </div>
+        </section>
+    );
+}
