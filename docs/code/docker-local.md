@@ -9,7 +9,7 @@ docker compose up --build --wait
 
 Open http://127.0.0.1:8080/. The first start applies the schema and leaves a fresh database volume empty. Run `./scripts/csv_importer.sh migration/catalog_no_prices.csv` to load that CSV when it is available. See [database startup and import](db.md) for other CSV paths and update options.
 
-The default stack uses Docker's standard runtime and service DNS. With provider settings unset, search uses the catalog directly in keyword mode. Set `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` to enable Claude. For an OpenAI-compatible provider, set `LLM_PROVIDER=openai-compatible`, `OPENAI_COMPATIBLE_BASE_URL` and `OPENAI_COMPATIBLE_MODEL`, and supply `OPENAI_COMPATIBLE_API_KEY` if the provider requires it. Only the LLM API receives these settings.
+The default stack uses Docker's standard runtime and service DNS. With provider settings unset, search uses the catalog directly in keyword mode. Set `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` to enable Claude. For an OpenAI-compatible provider, set `LLM_PROVIDER=openai-compatible`, `OPENAI_COMPATIBLE_BASE_URL` and `OPENAI_COMPATIBLE_MODEL`, and supply `OPENAI_COMPATIBLE_API_KEY` if the provider requires it. The URL must use HTTPS unless `LLM_FORCE_HTTP=true`. Only the LLM API receives these settings.
 
 ```bash
 ./scripts/start.sh --dev

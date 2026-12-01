@@ -190,6 +190,32 @@ class ProviderSettingsTests(unittest.TestCase):
                 load_settings(COMPATIBLE | {setting: url})
             self.assertEqual(str(caught.exception), setting)
 
+    def test_force_http_true_allows_an_http_compatible_url(self) -> None:
+        values: dict[str, str] = COMPATIBLE | {"OPENAI_COMPATIBLE_BASE_URL": "http://10.0.0.1:1234/v1/"}
+        for flag in ("", "false"):
+            with self.subTest(flag=flag), self.assertRaises(SettingsError):
+                load_settings(values | {"LLM_FORCE_HTTP": flag})
+        settings: Settings = load_settings(values | {"LLM_FORCE_HTTP": "true"})
+        self.assertEqual(settings.compatible_base_url, "http://10.0.0.1:1234/v1")
+
+    def test_force_http_keeps_the_other_url_rules_and_accepts_https(self) -> None:
+        forced: dict[str, str] = COMPATIBLE | {"LLM_FORCE_HTTP": "true"}
+        self.assertEqual(
+            load_settings(forced).compatible_base_url, "https://compatible.example.test/base/v1"
+        )
+        for url in ("", "ftp://example.test", "http://user:secret@example.test",
+                    "http://example.test?secret=true", "http://example.test/#secret",
+                    "http://example.test/../v1"):
+            with self.subTest(url=url), self.assertRaisesRegex(
+                SettingsError, "^OPENAI_COMPATIBLE_BASE_URL$"
+            ):
+                load_settings(forced | {"OPENAI_COMPATIBLE_BASE_URL": url})
+
+    def test_force_http_rejects_values_other_than_true_and_false(self) -> None:
+        for flag in ("1", "yes", "TRUE", " true"):
+            with self.subTest(flag=flag), self.assertRaisesRegex(SettingsError, "^LLM_FORCE_HTTP$"):
+                load_settings(COMPATIBLE | {"LLM_FORCE_HTTP": flag})
+
     def test_compatible_key_is_optional_and_settings_do_not_display_it(self) -> None:
         self.assertEqual(load_settings(COMPATIBLE | {"OPENAI_COMPATIBLE_API_KEY": ""}).provider_api_key, "")
         self.assertNotIn("test-key", repr(load_settings(COMPATIBLE)))

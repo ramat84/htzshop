@@ -22,7 +22,7 @@ BASE_URL: Final[re.Pattern[str]] = re.compile(
     re.ASCII | re.IGNORECASE,
 )
 COMPATIBLE_URL: Final[re.Pattern[str]] = re.compile(
-    r"https://(?:\[(?P<ipv6>[0-9a-f:.]{2,45})\]|(?P<host>[a-z0-9.-]{1,253}))"
+    r"(?P<scheme>https?)://(?:\[(?P<ipv6>[0-9a-f:.]{2,45})\]|(?P<host>[a-z0-9.-]{1,253}))"
     r"(?::(?P<port>[0-9]{1,5}))?(?P<path>(?:/[a-z0-9_.~-]+)*/?)",
     re.ASCII | re.IGNORECASE,
 )
@@ -149,7 +149,9 @@ def _provider_settings(
             base_url: str = ""
         case Provider.OPENAI_COMPATIBLE:
             model_name, key_name = "OPENAI_COMPATIBLE_MODEL", "OPENAI_COMPATIBLE_API_KEY"
-            base_url = _compatible_url(environ.get("OPENAI_COMPATIBLE_BASE_URL", ""))
+            base_url = _compatible_url(
+                environ.get("OPENAI_COMPATIBLE_BASE_URL", ""), _force_http(environ)
+            )
     model: str = environ.get(model_name, "")
     key: str = environ.get(key_name, "")
     if not MODEL_ID.fullmatch(model):
@@ -163,11 +165,20 @@ def _provider_settings(
     return provider, model, key, base_url
 
 
-def _compatible_url(value: str) -> str:
+def _force_http(environ: Mapping[str, str]) -> bool:
+    name: str = "LLM_FORCE_HTTP"
+    value: str = environ.get(name, "") or "false"
+    if value not in ("true", "false"):
+        raise SettingsError(name)
+    return value == "true"
+
+
+def _compatible_url(value: str, force_http: bool) -> str:
     match: re.Match[str] | None = COMPATIBLE_URL.fullmatch(value)
     if (
         len(value) > 2048
         or match is None
+        or (match["scheme"].lower() == "http" and not force_http)
         or not _is_authority(match["host"], match["ipv6"], match["port"])
         or any(segment in (".", "..") for segment in match["path"].split("/"))
     ):

@@ -31,9 +31,10 @@ The standalone launcher loads the root `.env` via uv for the LLM API process. Pr
 | `LLM_PROVIDER` | Automatic | `anthropic`, `openai-compatible` or `keyword`. Automatic mode chooses Anthropic when either Anthropic setting is present and keyword mode when both are unset. Select OpenAI-compatible explicitly. |
 | `ANTHROPIC_API_KEY` | Unset | Required with Anthropic. Sent to the fixed Claude Messages endpoint. |
 | `ANTHROPIC_MODEL` | Unset | Required with Anthropic. Sets the Claude model ID. |
-| `OPENAI_COMPATIBLE_BASE_URL` | Unset | Required for OpenAI-compatible mode. HTTPS origin or base path with no credentials, query or fragment. The client appends `/chat/completions`. |
+| `OPENAI_COMPATIBLE_BASE_URL` | Unset | Required for OpenAI-compatible mode. HTTPS origin or base path (HTTP too with `LLM_FORCE_HTTP=true`) with no credentials, query or fragment. The client appends `/chat/completions`. |
 | `OPENAI_COMPATIBLE_MODEL` | Unset | Required for OpenAI-compatible mode. Sets the model ID. |
 | `OPENAI_COMPATIBLE_API_KEY` | Unset | Optional Bearer token for OpenAI-compatible mode. |
+| `LLM_FORCE_HTTP` | `false` | `true` allows an `http://` `OPENAI_COMPATIBLE_BASE_URL`. HTTPS stays accepted. Over HTTP the key, queries and catalog evidence are unencrypted, so use it only on a trusted network. Must be `true` or `false`. |
 | `WEB_API_BASE_URL` | See runtime defaults | HTTP(S) Product API origin with optional port. |
 | `LLM_API_ALLOWED_HOSTS` | `llm-api,localhost,127.0.0.1` | 1 to 16 names or IPv4 addresses, comma separated, without port or wildcard. |
 | `LLM_API_TRUSTED_PROXIES` | None | Up to 16 trusted proxies in CIDR notation, comma separated, without a `/0` network. |

@@ -29,7 +29,7 @@ class ComposeSettingTests(unittest.TestCase):
     def test_missing_provider_has_no_implicit_live_configuration(self) -> None:
         config = helpers.rendered(dev=False)
         llm = config["services"]["llm-api"]["environment"]
-        for name in ("LLM_PROVIDER", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
+        for name in ("LLM_PROVIDER", "LLM_FORCE_HTTP", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
                      "OPENAI_COMPATIBLE_BASE_URL", "OPENAI_COMPATIBLE_MODEL"):
             with self.subTest(setting=name):
                 self.assertEqual("", llm[name])
