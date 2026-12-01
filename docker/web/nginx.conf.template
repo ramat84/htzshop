@@ -31,7 +31,7 @@ http {
             include /etc/nginx/fastcgi_params;
             fastcgi_param SCRIPT_FILENAME /srv/app/index.php;
             fastcgi_pass unix:/tmp/php-fpm.sock;
-            fastcgi_read_timeout 70s;
+            fastcgi_read_timeout 130s;
         }
     }
 }

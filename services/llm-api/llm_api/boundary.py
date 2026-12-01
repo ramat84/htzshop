@@ -1,6 +1,6 @@
 import asyncio
 import time
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Final
@@ -51,6 +51,7 @@ AGGREGATED_REASONS: Final[frozenset[Reason]] = frozenset(
 class RequestContext:
     stats: RequestStats
     body_deadline: float
+    extend_deadline: Callable[[], None]
 
 
 def record_failure(stats: RequestStats, error: Exception) -> None:
@@ -100,7 +101,7 @@ class Boundary:
         started: float = asyncio.get_running_loop().time()
         stats: RequestStats = RequestStats(uuid4().hex, time.monotonic())
         exchange: _Exchange = _Exchange(
-            send, stats, started + self._settings.request_timeout_seconds
+            send, stats, started, self._settings.request_timeout_seconds
         )
         try:
             try:
@@ -111,7 +112,8 @@ class Boundary:
                 return
             try:
                 scope[CONTEXT_KEY] = RequestContext(
-                    stats, started + self._settings.body_timeout_seconds
+                    stats, started + self._settings.body_timeout_seconds,
+                    exchange.extend_deadline,
                 )
                 await exchange.run(self._app(scope, receive, exchange.send))
             finally:
@@ -146,20 +148,23 @@ class Boundary:
 
 
 class _Exchange:
-    def __init__(self, send: Send, stats: RequestStats, deadline: float) -> None:
+    def __init__(self, send: Send, stats: RequestStats, started: float, duration: int) -> None:
         self._send: Send = send
         self._stats: RequestStats = stats
-        self._deadline: float = deadline
+        self._limit: asyncio.Timeout = asyncio.timeout_at(started + duration)
+        self._retry_deadline: float = started + 2 * duration
         self.status: int | None = None
 
+    def extend_deadline(self) -> None:
+        self._limit.reschedule(self._retry_deadline)
+
     async def run(self, work: Awaitable[None]) -> None:
-        limit: asyncio.Timeout = asyncio.timeout_at(self._deadline)
         try:
-            async with limit:
+            async with self._limit:
                 await work
         except Exception as error:
             record_failure(self._stats, error)
-            if limit.expired():
+            if self._limit.expired():
                 self._stats.reason = Reason.DEADLINE
             await self._answer_failure()
 

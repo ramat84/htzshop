@@ -5,6 +5,7 @@ import json
 import time
 import unittest
 from typing import Any
+from unittest.mock import patch
 
 import httpx2
 from support import clean_env
@@ -254,14 +255,32 @@ P2: dict[str, Any] = {"id": "P2", "name": "two"}
 
 class AgentTests(unittest.TestCase):
     def test_search_then_select_returns_found_in_llm_order(self) -> None:
-        llm, web = ScriptedLlm(search("a", "b"), select("P2", "P1")), ScriptedWebApi([P1, P2])
+        llm, web = ScriptedLlm(search("a", "b"), select("P2", "P1")), ScriptedWebApi([P1], [P2])
         self.assertEqual(self._run(llm, web), (Outcome.FOUND, [P2, P1]))
-        self.assertEqual(web.calls, [("a", "b")])
+        self.assertEqual(web.calls, [("a",), ("b",)])
 
     def test_empty_selection_and_invented_ids_give_no_results(self) -> None:
         for ids in ((), ("nope",)):
-            llm, web = ScriptedLlm(search("a"), select(*ids)), ScriptedWebApi([P1])
+            llm = ScriptedLlm(search("a"), select(*ids), search("b"), select())
+            web = ScriptedWebApi([P1])
             self.assertEqual(self._run(llm, web), (Outcome.NO_RESULTS, []))
+            self.assertEqual(web.calls, [("a",), ("b",)])
+
+    def test_empty_first_run_retries_with_fresh_search_window(self) -> None:
+        llm = ScriptedLlm(search("a"), select(), search("b"), select("P1"))
+        web = ScriptedWebApi([], [P1])
+        stats = RequestStats("id", 0.0)
+        deadlines: list[bool] = []
+        with patch("llm_api.agent.monotonic", side_effect=[10.0, 19.0, 20.0, 29.0]):
+            result = asyncio.run(
+                SearchAgent(llm, web, settings()).search(
+                    "kettle", stats, lambda: deadlines.append(True)
+                )
+            )
+        self.assertEqual((result.outcome, result.products), (Outcome.FOUND, [P1]))
+        self.assertEqual(llm.offered[-1], {"search_products", "select_products"})
+        self.assertEqual(len(llm.messages[2]), 1)
+        self.assertEqual((deadlines, stats.llm_calls, stats.searches), ([True], 4, 2))
 
     def test_rejection_first_makes_no_web_api_call(self) -> None:
         llm, web = ScriptedLlm(reject()), ScriptedWebApi()
@@ -292,6 +311,14 @@ class AgentTests(unittest.TestCase):
         result: Any = llm.messages[2][-1]["content"][0]["toolResult"]["content"][0]["json"]
         self.assertEqual(result["products"], [])
 
+    def test_search_requested_after_deadline_is_replaced_with_selection(self) -> None:
+        llm = ScriptedLlm(search("a"), search("b"), select("P1"))
+        web = ScriptedWebApi([P1])
+        with patch("llm_api.agent.monotonic", side_effect=[10.0, 19.0, 20.0, 20.0]):
+            self.assertEqual(self._run(llm, web), (Outcome.FOUND, [P1]))
+        self.assertEqual(web.calls, [("a",)])
+        self.assertEqual(llm.offered[-1], {"select_products"})
+
     def test_one_retry_is_shared_by_llm_and_web_api(self) -> None:
         lost: ServiceError = ServiceError(Reason.WEB_API_UNAVAILABLE, retryable=True, counts_for_breaker=True)
         llm, web = ScriptedLlm(search("a"), select("P1")), ScriptedWebApi(lost, [P1])
@@ -311,7 +338,7 @@ class AgentTests(unittest.TestCase):
 
     def _run(self, llm: ScriptedLlm, web: ScriptedWebApi, query: str = "kettle") -> tuple[Outcome, list[Any]]:
         stats: RequestStats = RequestStats("id", 0.0)
-        result: Any = asyncio.run(SearchAgent(llm, web, settings()).search(query, stats))
+        result: Any = asyncio.run(SearchAgent(llm, web, settings()).search(query, stats, lambda: None))
         self.assertEqual((stats.llm_calls, stats.searches), (len(llm.offered), len(web.calls)))
         return result.outcome, result.products
 

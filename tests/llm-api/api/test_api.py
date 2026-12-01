@@ -75,6 +75,25 @@ class SearchTests(ApiCase):
     def test_no_match_is_404(self) -> None:
         self.check(self.start(search_then_select(["one"], []), web_api()).search("kettle"), 404)
 
+    def test_empty_search_retry_can_finish_after_original_request_deadline(self) -> None:
+        first_attempt = search_then_select(["one"], [])
+        second_attempt = search_then_select(["two"], ["P2"])
+
+        def llm(request: Any) -> Answer:
+            if len(self.llm.requests) <= 2:
+                return first_attempt(request)
+            if len(self.llm.requests) == 3:
+                time.sleep(5.1)
+            return second_attempt(request)
+
+        service = self.start(
+            llm, LLM_API_REQUEST_TIMEOUT_SECONDS="5", LLM_API_BODY_TIMEOUT_SECONDS="1"
+        )
+        reply = service.search("kettle")
+        self.check(reply, 200)
+        self.assertEqual(reply.json["results"], [P2])
+        self.assertEqual(self.web.requests, [{"q": ["one"]}, {"q": ["two"]}])
+
     def test_irrelevant_query_is_fixed_400_without_web_api_call(self) -> None:
         service: Service = self.start(irrelevant)
         replies: list[Reply] = [service.search("What is the weather today in France"), service.search("מה מזג האוויר")]
@@ -99,7 +118,7 @@ class SearchTests(ApiCase):
     def test_llm_terms_are_filtered_before_web_api(self) -> None:
         service: Service = self.start(search_then_select(["a';--\u202eb", "!!", "x*"], ["P1"]))
         self.check(service.search("kettle"), 200)
-        self.assertEqual(self.web.requests, [{"q": ["a b", "x"]}])
+        self.assertEqual(self.web.requests, [{"q": ["a b"]}, {"q": ["x"]}])
 
     def test_exact_name_is_first_even_when_llm_ranks_it_last(self) -> None:
         service: Service = self.start(search_then_select(["one"], ["P2", "P1"]))

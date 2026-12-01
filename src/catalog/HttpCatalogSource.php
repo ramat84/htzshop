@@ -7,7 +7,7 @@ namespace Ramat\Htzshop\Catalog;
 final class HttpCatalogSource implements CatalogSource
 {
     private const string ENDPOINT = '/api/products/agent-search';
-    private const int TIMEOUT_SECONDS = 65;
+    private const int TIMEOUT_SECONDS = 125;
     private const int MAX_BODY_BYTES = 262144;
     private const int MAX_RESULTS = 50;
     private const string IRRELEVANT_STATUS_PREFIX = 'החיפוש לא מתאים:';

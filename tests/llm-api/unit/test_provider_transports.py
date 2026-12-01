@@ -44,7 +44,7 @@ class ProviderTransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def _round_trip(self, *, claude: bool) -> None:
         settings: Settings = load_settings(CLAUDE if claude else COMPATIBLE)
-        q1, q2, q3 = ("Quiet", "unmatched"), ("Quiet",), ("קומקום",)
+        q1, q2, q3 = ("unmatched",), ("Quiet",), ("קומקום",)
         catalog_cases: dict[tuple[str, ...], list[dict[str, str | int]]] = {
             q1: [],
             q2: [product(1, "Travel kettle")],
@@ -53,7 +53,7 @@ class ProviderTransportTests(unittest.IsolatedAsyncioTestCase):
         catalog_calls: list[tuple[str, ...]] = []
         provider_calls: list[httpx2.Request] = []
         actions: list[tuple[str, dict[str, list[str]]]] = [
-            ("search_products", {"terms": list(q1)}),
+            ("search_products", {"terms": [*q1, *q2]}),
             ("search_products", {"terms": list(q3)}),
             ("select_products", {"product_ids": ["unknown", "3", "1", "3"]}),
         ]

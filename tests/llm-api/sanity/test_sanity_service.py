@@ -59,8 +59,8 @@ class SearchTest(ServiceCase):
             {"status_code": 200, "status_text": designed_text("FOUND"), "results": [PRODUCTS[1], {key: value for key, value in PRODUCTS[0].items() if key != "attributes"}]},
         )
         self.assertIs(type(reply.json["results"][0]["price"]), int)
-        self.assertEqual(catalog.requests, [{"q": ["שיער כלבים", "vacuum"]}])
-        self.assertEqual([path for path, _, _ in catalog.raw_requests], ["/api/products/search"])
+        self.assertEqual(catalog.requests, [{"q": ["שיער כלבים"]}, {"q": ["vacuum"]}])
+        self.assertEqual([path for path, _, _ in catalog.raw_requests], ["/api/products/search"] * 2)
         self.assertEqual(len(llm.requests), 2)
         self.assertEqual(
             {name: reply.headers.get(name) for name in documented_headers()}, documented_headers()
@@ -98,7 +98,7 @@ class SearchTest(ServiceCase):
         service: DocumentedService = self.start(llm, catalog)
 
         self.assert_empty_answer(service.search(QUERY), 404, "NO_RESULTS")
-        self.assertEqual(len(catalog.requests), 1)
+        self.assertEqual(len(catalog.requests), 2)
 
     def test_products_without_selection_answer_404_with_empty_results(self) -> None:
         llm: StandIn = self.stand_in(search_then_select(["couch"], []))

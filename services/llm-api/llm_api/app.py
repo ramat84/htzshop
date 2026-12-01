@@ -110,7 +110,7 @@ class _Service:
         if not query:
             raise ApiError(Outcome.IRRELEVANT, Reason.EMPTY_QUERY)
         result: AgentResult = await self._run_search(
-            query, original_query, request.receive, context.stats
+            query, original_query, request.receive, context
         )
         try:
             response: Response = _response(
@@ -132,7 +132,7 @@ class _Service:
             await self._web_api.close()
 
     async def _run_search(
-        self, query: str, original_query: str, receive: Receive, stats: RequestStats
+        self, query: str, original_query: str, receive: Receive, context: RequestContext
     ) -> AgentResult:
         if not self._search_slots.try_acquire():
             raise _overloaded(Reason.CONCURRENCY)
@@ -143,9 +143,9 @@ class _Service:
             if wait:
                 raise ApiError(Outcome.RATE_LIMITED, Reason.GLOBAL_RATE, retry_after=wait)
             work: Coroutine[Any, Any, AgentResult] = (
-                self._agent.search(query, stats)
+                self._agent.search(query, context.stats, context.extend_deadline)
                 if self._agent is not None
-                else self._keyword_search(original_query, stats)
+                else self._keyword_search(original_query, context.stats)
             )
             return await _until_disconnect(work, receive)
         finally:
