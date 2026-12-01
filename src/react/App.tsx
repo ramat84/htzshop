@@ -152,7 +152,7 @@ export default function App({ initialData }: AppProps) {
                                 </p>
                             </div>
                         ) : initialData.page === 'search' && initialData.products.length > 0 ? (
-                            <ResultsGrid products={initialData.products} />
+                            <ResultsGrid products={initialData.products} basePath={initialData.base_path} />
                         ) : null}
                     </>
                 ) : (

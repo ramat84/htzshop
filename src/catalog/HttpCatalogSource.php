@@ -138,10 +138,14 @@ final class HttpCatalogSource implements CatalogSource
         }
 
         $image = $product->image_url ?? '';
-        if (
-            !is_string($image)
-            || filter_var($image, FILTER_VALIDATE_URL) === false
-            || !in_array(strtolower((string) parse_url($image, PHP_URL_SCHEME)), ['http', 'https'], true)
+        if (!is_string($image)) {
+            $image = '';
+        } elseif (
+            !preg_match('~^/uploads/[a-z0-9_-]+\.webp$~iD', $image)
+            && (
+                filter_var($image, FILTER_VALIDATE_URL) === false
+                || !in_array(strtolower((string) parse_url($image, PHP_URL_SCHEME)), ['http', 'https'], true)
+            )
         ) {
             $image = '';
         }

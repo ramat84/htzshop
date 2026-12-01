@@ -4,6 +4,7 @@ import { isSafeHttpUrl } from './src/query';
 
 export interface ProductCardProps {
     product: Product;
+    basePath?: string;
 }
 
 function formatPrice(price: number): string {
@@ -13,9 +14,11 @@ function formatPrice(price: number): string {
     return `₪${formatted}`;
 }
 
-export default function ProductCard({ product }: ProductCardProps) {
+export default function ProductCard({ product, basePath = '' }: ProductCardProps) {
     const [imageFailed, setImageFailed] = useState(false);
-    const hasSafeImage = !imageFailed && isSafeHttpUrl(product.image_url);
+    const imageUrl = product.image_url.trim();
+    const isLocalUpload = /^\/uploads\/[a-z0-9_-]+\.webp$/i.test(imageUrl);
+    const hasSafeImage = !imageFailed && (isLocalUpload || isSafeHttpUrl(imageUrl));
     const hasPrice = typeof product.price === 'number' && Number.isFinite(product.price);
 
     return (
@@ -23,7 +26,7 @@ export default function ProductCard({ product }: ProductCardProps) {
             <div className="w-full aspect-square bg-neutral-100 overflow-hidden">
                 {hasSafeImage ? (
                     <img
-                        src={product.image_url}
+                        src={isLocalUpload ? basePath + imageUrl : imageUrl}
                         alt={product.name}
                         loading="lazy"
                         className="w-full h-full object-cover object-center block"
