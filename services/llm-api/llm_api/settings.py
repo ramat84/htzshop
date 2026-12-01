@@ -1,4 +1,5 @@
 import re
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -13,7 +14,7 @@ DEFAULT_WEB_API_BASE_URL: Final[str] = "http://website-api:8080"
 DEFAULT_ALLOWED_HOSTS: Final[str] = "llm-api,localhost,127.0.0.1"
 
 MODEL_ID: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,2047}")
-INTEGER: Final[re.Pattern[str]] = re.compile(r"[0-9]{1,6}")
+INTEGER: Final[re.Pattern[str]] = re.compile(r"[0-9]+")
 HOST_LABEL: Final[re.Pattern[str]] = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 CIDR: Final[re.Pattern[str]] = re.compile(r"[0-9A-Fa-f:.]{2,45}/[0-9]{1,3}")
 BASE_URL: Final[re.Pattern[str]] = re.compile(
@@ -76,9 +77,19 @@ def load_settings(environ: Mapping[str, str]) -> Settings:
         value: str = environ.get(name, "")
         if not value:
             return default
-        if not INTEGER.fullmatch(value) or not low <= int(value) <= high:
-            raise _invalid(name, f"must be an integer from {low} to {high}")
-        return int(value)
+        try:
+            number: int = int(value) if INTEGER.fullmatch(value) else 0
+        except ValueError:
+            number = 0
+        if number <= 0:
+            _warn(name, f"expected a positive integer, using default {default}")
+            return default
+        if number > sys.maxsize:
+            _warn(name, f"value exceeds the platform integer size, using default {default}")
+            return default
+        if not low <= number <= high:
+            _warn(name, f"outside the recommended range of {low} to {high}")
+        return number
 
     provider, model, key, base_url = _provider_settings(environ)
     settings: Settings = Settings(
@@ -111,15 +122,19 @@ def load_settings(environ: Mapping[str, str]) -> Settings:
         breaker_seconds=integer("LLM_API_BREAKER_SECONDS", 10, 1, 300),
     )
     if settings.request_timeout_seconds <= settings.body_timeout_seconds:
-        raise _invalid(
+        _warn(
             "LLM_API_REQUEST_TIMEOUT_SECONDS",
-            "must be greater than LLM_API_BODY_TIMEOUT_SECONDS",
+            "should be greater than LLM_API_BODY_TIMEOUT_SECONDS",
         )
     if settings.llm_workers < settings.max_concurrent_searches:
-        raise _invalid(
-            "LLM_API_LLM_WORKERS", "must be at least LLM_API_MAX_CONCURRENT_SEARCHES"
+        _warn(
+            "LLM_API_LLM_WORKERS", "should be at least LLM_API_MAX_CONCURRENT_SEARCHES"
         )
     return settings
+
+
+def _warn(name: str, message: str) -> None:
+    print(f"\033[1;31mWARNING: {name}: {message}\033[0m", file=sys.stderr)
 
 
 def _invalid(name: str, rule: str) -> SettingsError:

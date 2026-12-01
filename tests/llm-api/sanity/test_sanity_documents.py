@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Final
@@ -58,13 +60,11 @@ class RecordingEnvironment(Mapping[str, str]):
         return len(self._values)
 
 
-def start_message(environment: dict[str, str]) -> str:
-    with mock.patch.dict(os.environ, environment, clear=True):
-        try:
-            create()
-        except SystemExit as error:
-            return str(error.code)
-    return ""
+def startup_warnings(environment: dict[str, str]) -> str:
+    stderr = StringIO()
+    with mock.patch.dict(os.environ, environment, clear=True), redirect_stderr(stderr):
+        create()
+    return stderr.getvalue()
 
 
 class SettingsTableTest(unittest.TestCase):
@@ -89,7 +89,7 @@ class SettingsTableTest(unittest.TestCase):
             with self.subTest(name=setting.name):
                 self.assertEqual(getattr(baseline, setting.field), setting.default)
 
-    def test_documented_limits_are_accepted_and_values_beyond_are_refused(self) -> None:
+    def test_documented_limits_warn_only_outside_the_range(self) -> None:
         self.assertEqual(len(settings_table()), 20)
         for setting in settings_table():
             extra: dict[str, str] = COMPANIONS.get(setting.name, {})
@@ -99,19 +99,25 @@ class SettingsTableTest(unittest.TestCase):
                     self.assertEqual(getattr(loaded, setting.field), value)
             for value in (setting.low - 1, setting.high + 1, CANARY):
                 with self.subTest(name=setting.name, value=value):
-                    message: str = start_message(extra | {setting.name: str(value)})
-                    self.assertTrue(message.startswith(f"error: invalid setting {setting.name}: "), message)
+                    environment = extra | {setting.name: str(value)}
+                    message: str = startup_warnings(environment)
+                    self.assertIn(f"\033[1;31mWARNING: {setting.name}: ", message)
+                    self.assertTrue(message.rstrip().endswith("\033[0m"))
                     self.assertNotIn(CANARY, message)
+                    with redirect_stderr(StringIO()):
+                        loaded = load_settings(environment)
+                    expected = value if isinstance(value, int) and value > 0 else setting.default
+                    self.assertEqual(getattr(loaded, setting.field), expected)
 
-    def test_documented_relations_between_settings_stop_the_start(self) -> None:
+    def test_documented_relations_between_settings_warn_at_startup(self) -> None:
         relations: dict[str, tuple[str, int]] = {
             "LLM_API_REQUEST_TIMEOUT_SECONDS": ("LLM_API_BODY_TIMEOUT_SECONDS", 10),
             "LLM_API_LLM_WORKERS": ("LLM_API_MAX_CONCURRENT_SEARCHES", 9),
         }
         for name, (other, value) in relations.items():
             with self.subTest(name=name):
-                message: str = start_message({other: str(value), name: str(value - 1)})
-                self.assertTrue(message.startswith(f"error: invalid setting {name}: "), message)
+                message: str = startup_warnings({other: str(value), name: str(value - 1)})
+                self.assertIn(f"\033[1;31mWARNING: {name}: ", message)
 
 
 class DocumentedExamplesTest(unittest.TestCase):

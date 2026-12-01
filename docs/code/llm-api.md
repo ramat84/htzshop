@@ -39,7 +39,7 @@ The standalone launcher loads the root `.env` via uv for the LLM API process. Pr
 | `LLM_API_ALLOWED_HOSTS` | `llm-api,localhost,127.0.0.1` | 1 to 16 names or IPv4 addresses, comma separated, without port or wildcard. |
 | `LLM_API_TRUSTED_PROXIES` | None | Up to 16 trusted proxies in CIDR notation, comma separated, without a `/0` network. |
 
-| Limit | Default | Allowed |
+| Limit | Default | Recommended |
 | --- | --- | --- |
 | `LLM_API_MAX_LLM_CALLS` | 4 | 2 to 6 |
 | `LLM_API_MAX_SEARCHES` | 3 | 1 to 5 catalog lookups per agent request, including separate term lookups |
@@ -59,7 +59,7 @@ The standalone launcher loads the root `.env` via uv for the LLM API process. Pr
 | `LLM_API_GLOBAL_RATE_PER_MINUTE`, `LLM_API_GLOBAL_RATE_BURST` | 120, 40 | 1 to 6000, 1 to 1000 |
 | `LLM_API_BREAKER_FAILURES`, `LLM_API_BREAKER_SECONDS` | 5, 10 | 1 to 50, 1 to 300 |
 
-All limits are per process. Provider connect timeout is 2 seconds and its whole call allows 3 seconds beyond the configured read timeout. Product API connect timeout is 1 second.
+All limits are per process. A positive integer outside the recommended range is used as configured and produces a bold red startup warning. The two relationships listed above also produce warnings when unmet. Malformed values, nonpositive integers and integers exceeding the platform limit produce a warning and use the default. Provider connect timeout is 2 seconds and its whole call allows 3 seconds beyond the configured read timeout. Product API connect timeout is 1 second.
 
 ## Search protocol
 

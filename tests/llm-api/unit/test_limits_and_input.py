@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import unittest
 from collections.abc import Callable
+from contextlib import redirect_stderr
+from io import StringIO
 from ipaddress import ip_address, ip_network
 from typing import Any
 
@@ -57,15 +60,20 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(SettingsError, name):
                 load_settings(clean_env({name: ""}))
 
-    def test_numbers_outside_bounds_are_refused_and_bounds_accepted(self) -> None:
+    def test_numbers_outside_bounds_warn_and_bounds_are_accepted(self) -> None:
         for name, (low, high) in BOUNDS.items():
             for value in (low, high):
                 with self.subTest(name=name, value=value):
                     load_settings(clean_env({name: str(value)}))
-            for text in (str(low - 1), str(high + 1), "x", "1.5", "-1", "+1", " 1", "٣", "1234567"):
+            for text in (
+                str(low - 1), str(high + 1), "x", "1.5", "-1", "+1", " 1", "٣",
+                "1234567", str(sys.maxsize + 1),
+            ):
                 with self.subTest(name=name, text=text):
-                    with self.assertRaisesRegex(SettingsError, name):
+                    stderr = StringIO()
+                    with redirect_stderr(stderr):
                         load_settings(clean_env({name: text}))
+                    self.assertIn(f"WARNING: {name}: ", stderr.getvalue())
 
     def test_invalid_texts_are_refused_without_echoing_the_value(self) -> None:
         cases: dict[str, str] = {
@@ -81,11 +89,6 @@ class SettingsTests(unittest.TestCase):
                 load_settings(clean_env({name: value}))
             self.assertIn(name, str(caught.exception))
             self.assertNotIn(value, str(caught.exception))
-
-    def test_request_timeout_must_exceed_body_timeout(self) -> None:
-        with self.assertRaises(SettingsError):
-            load_settings(clean_env({"LLM_API_REQUEST_TIMEOUT_SECONDS": "5"}))
-
 
 class LimitTests(unittest.TestCase):
     def test_bucket_allows_burst_then_waits_then_refills(self) -> None:
