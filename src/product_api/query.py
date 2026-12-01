@@ -4,6 +4,9 @@ from typing import Never
 from .contracts import ApiRejection
 
 
+MAX_QUERY_TERMS: int = 20
+
+
 def _unique_object(
     pairs: list[tuple[str, object]],
 ) -> dict[str, object]:
@@ -29,14 +32,26 @@ def decode_query(body: bytes, *, max_chars: int) -> str:
         if not isinstance(data, dict) or data.keys() != {"q"}:
             raise ValueError("Invalid search shape")
         query: object = data["q"]
-        if not isinstance(query, str):
+        if isinstance(query, str):
+            terms: list[object] = [query]
+        elif isinstance(query, list):
+            terms = query
+        else:
             raise ValueError("Invalid query type")
-        query.encode("utf-8")
+
+        validated_terms: list[str] = []
+        for term in terms:
+            if not isinstance(term, str):
+                raise ValueError("Invalid query term type")
+            term.encode("utf-8")
+            validated_terms.append(term)
     except (ValueError, RecursionError):
         raise ApiRejection(400) from None
-    if len(query) > max_chars:
+    if len(validated_terms) > MAX_QUERY_TERMS or any(
+        len(term) > max_chars for term in validated_terms
+    ):
         raise ApiRejection(422)
-    return query
+    return " ".join(validated_terms)
 
 
 def filter_query(query: str) -> str:

@@ -21,11 +21,11 @@ curl --fail -H 'Content-Type: application/json' \
 | Method and path | Request | Results |
 | --- | --- | --- |
 | `GET /api/products/random` | Empty body | Up to four distinct products sampled uniformly without replacement. The same sequence can recur. |
-| `POST /api/products/search` | UTF-8 JSON object containing only the string field `q` | Up to ten matching products. |
+| `POST /api/products/search` | UTF-8 JSON object with a single field `q`, either a string or an array of up to 20 strings | Up to ten matching products. |
 
 Use the exact paths shown. The routes have no URL parameters. For search, send `application/json` with optional `charset=utf-8`. Content encoding may be omitted or set to `identity`. If present, send one `Content-Length` header containing ASCII digits that match the byte count.
 
-Search accepts up to 256 decoded Unicode code points. It keeps letters as defined by Python's `str.isalpha()`, ASCII digits, and ASCII spaces, in their original order. The fixture splits the filtered value on ASCII spaces, discards empty terms and matches every term case-insensitively as a substring of the product name. Results are ordered by ascending ID.
+Each search string accepts up to 256 decoded Unicode code points. The 4096-byte request body limit applies to the full JSON payload. Array entries are joined with a space and searched together in one lookup. An empty array or an input with no terms after filtering returns 404. It keeps letters as defined by Python's `str.isalpha()`, ASCII digits, and ASCII spaces, in their original order. The fixture splits the filtered value on ASCII spaces, discards empty terms and matches every term case-insensitively as a substring of the product name. Results are ordered by ascending ID.
 
 Dispatched calls return `application/json` with `Cache-Control: no-store`. The body contains `status_code`, matching the HTTP status, `status_text` and the `results` array. Each product has four fields: integer `id`, string `name`, integer `price`, and string `image_url`. Fixture prices are synthetic values, and fixture image URLs are copied verbatim from corresponding products in the catalog CSV. Errors return an empty array.
 
@@ -37,7 +37,7 @@ Dispatched calls return `application/json` with `Cache-Control: no-store`. The b
 | 408 | Request Timeout. The request body did not finish in time. | Body deadline elapsed |
 | 413 | Content Too Large. The request body exceeds the size limit. | Search body exceeds the declared or measured limit |
 | 415 | Unsupported Media Type. Send UTF-8 JSON. | Unsupported search media type or content encoding |
-| 422 | Unprocessable Content. The search query is too long. | The decoded query exceeds the character limit |
+| 422 | Unprocessable Content. The search query is too long. | A search string exceeds the character limit or the array has more than 20 entries |
 | 429 | Too Many Requests. Wait before trying again. | Rate budget exhausted, with `Retry-After` set to whole seconds until another token is available, rounded up |
 | 500 | Server error. Product lookup could not be completed. | Lookup failed, exceeded its deadline or returned invalid results |
 | 503 | Service Unavailable. Try again shortly. | All slots are occupied, with `Retry-After: 1` |

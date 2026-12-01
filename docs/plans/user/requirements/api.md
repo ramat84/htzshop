@@ -48,11 +48,12 @@ Act as a backend developer
 
 #### Endpoint: Search for products
 - URL: /api/products/search
-- Description: Use full text search to search the database
+- Description: Use full text search to search the database, for one or multiple terms
 - Method: Post
 - Parameters
     - Name: q
     - Description: the search query
+    - Type: string, or an array of strings (up to 20)
 - Cache: None
 
 - Security: Filter and keep only supported characters in the query string sent to mysql

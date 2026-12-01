@@ -8,11 +8,11 @@ Run from the repository root. uv creates the locked project environment on first
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src uv run --project src/product_api --locked python -m unittest discover -s tests/api -v
 ```
 
-The suite ran on CPython 3.14.10 and FastAPI 0.165.0 with controlled in-process ASGI requests. Final verification installed the pinned requirements in a temporary virtual environment and reran all 68 tests. The documented entry point started with Uvicorn 0.55.0. Both loopback routes returned HTTP 200, their expected fixture result counts and the no-store header. The server shut down cleanly. A subsequent first run using the uv project lockfile also passed all 68 tests. Both loopback routes returned HTTP 200 with the expected fixture counts in that environment.
+The locked suite passed all 71 tests on CPython 3.14.10 and FastAPI 0.165.0 using in-process ASGI requests. A loopback check with Uvicorn 0.55.0 verified that random lookup returned four products and equivalent scalar and array searches returned the same two products. Empty arrays returned 404, mixed-type arrays returned 400, arrays above 20 entries returned 422, and oversized request bodies returned 413. The server shut down cleanly.
 
 | Type | Passed | Failed | Skipped | Notes |
 | --- | ---: | ---: | ---: | --- |
-| API | 33 | 0 | 0 | Both routes and all documented responses, controlled ASGI input, deadlines and cancellation. |
+| API | 36 | 0 | 0 | Both routes and all documented responses, controlled ASGI input, deadlines and cancellation. |
 | Unit | 25 | 0 | 0 | Query decoding and filtering, repository behavior, product model and limits. |
 | Performance | 7 | 0 | 0 | Application resource bounds using isolated calls, a controlled clock and repository stubs. |
 | Regression | 1 | 0 | 0 | Fixed future SQL statements and parameter bindings match the approved design. |
@@ -20,7 +20,7 @@ The suite ran on CPython 3.14.10 and FastAPI 0.165.0 with controlled in-process 
 | Syntax | 1 | 0 | 0 | Compilation of every Python module in the product API. |
 | Browser automation | 0 | 0 | N/A | No browser flow in this standalone API. |
 | Visual | 0 | 0 | N/A | No UI in scope. |
-| **Total** | **68** | **0** | **0** | |
+| **Total** | **71** | **0** | **0** | |
 
 The existing shop syntax, query/config, query normalization and catalog source baseline passed 23 tests with no failures. Scratch-copy mutations caused the expected failures in all six applicable API test types. The scratch changes did not affect application code in the repository.
 
@@ -34,6 +34,7 @@ The existing shop syntax, query/config, query normalization and catalog source b
 | AC4 | Regression tests compare the fixed MySQL statements and the documented binding tuples with the design. The unit and ASGI suites run without a database. |
 | AC5 | API and performance tests check request shape and headers, 256-character and 4096-byte boundaries, the 20-token burst and 10-per-second refill, eight admission slots, body and lookup deadlines, disconnect, cancellation, and capacity recovery. |
 | AC6 | Syntax and sanity tests verify import and routing with FastAPI and fixture data. Loopback smoke verified the entry point with pinned Uvicorn 0.55.0. |
+| AC7 | API tests verify one filtered lookup for an ordered multilingual array, the 20-entry and per-entry character limits, and 400, 422 and empty-query 404 envelopes without repository calls. Loopback checks confirm equivalent scalar and array results and verify the full body cap. |
 
 ## Bugs and outstanding verification
 

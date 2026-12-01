@@ -44,7 +44,7 @@ def body_event(body: bytes = b"", *, more: bool = False) -> Event:
     return {"type": "http.request", "body": body, "more_body": more}
 
 
-def query(value: str) -> bytes:
+def query(value: str | list[str]) -> bytes:
     return json.dumps({"q": value}, ensure_ascii=False).encode("utf-8")
 
 
@@ -247,7 +247,8 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_search_bodies_return_400_without_repository_call(self) -> None:
         bodies = (
             b"", b"{", b'{"q":"\xff"}', b'{"q":"\\ud800"}', b"[]", b"null", b"3",
-            b"{}", b'{"q":null}', b'{"q":2}', b'{"q":false}', b'{"q":[]}',
+            b"{}", b'{"q":null}', b'{"q":2}', b'{"q":false}', b'{"q":["mug", 2]}',
+            b'{"q":[["mug"]]}',
             b'{"q":{"nested":"x"}}', b'{"q":NaN}', b'{"q":Infinity}',
             b'{"q":"x","q":"y"}', b'{"q":"x","extra":true}',
         )
@@ -256,6 +257,40 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
                 repository = Repository()
                 self.assert_envelope(await self.search(create_app(repository), body), 400)
                 self.assertEqual(repository.calls, [])
+
+    async def test_search_array_joins_filtered_terms_for_a_single_lookup(self) -> None:
+        repository = Repository()
+        body = query(["קומקום!", "KET!tle", "42"])
+        self.assert_envelope(
+            await self.search(create_app(repository), body), 200
+        )
+        self.assertEqual(repository.calls, [("search", "קומקום KETtle 42", 10)])
+
+    async def test_search_array_enforces_term_count_and_length(self) -> None:
+        repository = Repository()
+        app = create_app(repository)
+        for terms, status in (
+            (["x"] * 20, 200),
+            (["x"] * 21, 422),
+            (["x", "a" * 256], 200),
+            (["x", "a" * 257], 422),
+        ):
+            with self.subTest(status=status, count=len(terms)):
+                body = query(terms)
+                self.assert_envelope(await self.search(app, body), status)
+        self.assertEqual(repository.calls, [
+            ("search", " ".join(["x"] * 20), 10),
+            ("search", "x " + "a" * 256, 10),
+        ])
+
+    async def test_empty_search_arrays_do_not_call_the_repository(self) -> None:
+        repository = Repository()
+        app = create_app(repository)
+        for terms in ([], ["", " ! ", "😀"]):
+            with self.subTest(terms=terms):
+                body = query(terms)
+                self.assert_envelope(await self.search(app, body), 404)
+        self.assertEqual(repository.calls, [])
 
     async def test_search_query_length_counts_decoded_unicode_before_filtering(self) -> None:
         repository = Repository()

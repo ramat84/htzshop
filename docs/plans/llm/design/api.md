@@ -56,7 +56,7 @@ The test-writer owns the future `tests/api/` suite. No existing application entr
 | Method and path | Request | Successful response |
 | --- | --- | --- |
 | `GET /api/products/random` | Empty body, no request parameters | Up to 4 distinct products, sampled uniformly without replacement. A sequence can recur. |
-| `POST /api/products/search` | UTF-8 JSON object with exactly one field, `q`, a string of at most 256 Unicode code points | Up to 10 matching products. |
+| `POST /api/products/search` | UTF-8 JSON object with exactly one field, `q`, a string or an array of up to 20 strings, each of at most 256 Unicode code points | Up to 10 matching products. |
 
 Both routes use exact paths with slash redirects disabled. The routes take their inputs from the body where specified and have no query-string parameters. Disable FastAPI's OpenAPI and documentation HTTP routes for this standalone app. Client documentation lives in `docs/code/api.md`. The table defines responses for calls dispatched to the two routes. Other paths and methods use framework routing errors.
 
@@ -70,7 +70,7 @@ Every response from a dispatched API route uses `application/json` and `Cache-Co
 | 408 | Request Timeout. The request body did not finish in time. | Absolute body deadline elapsed. |
 | 413 | Content Too Large. The request body exceeds the size limit. | Search body exceeds the declared or measured byte limit. |
 | 415 | Unsupported Media Type. Send UTF-8 JSON. | Search media type or content encoding is unsupported. |
-| 422 | Unprocessable Content. The search query is too long. | A valid string exceeds the query limit. |
+| 422 | Unprocessable Content. The search query is too long. | A string exceeds the character limit or an array has more than 20 entries. |
 | 429 | Too Many Requests. Wait before trying again. | Rate budget exhausted, with integer `Retry-After`. |
 | 500 | Server error. Product lookup could not be completed. | Repository timeout, exception, invalid result or other unexpected route error. |
 | 503 | Service Unavailable. Try again shortly. | All processing slots are occupied, with `Retry-After: 1`. |
@@ -107,7 +107,7 @@ Every response from a dispatched API route uses `application/json` and `Cache-Co
 
 ### Query and repository
 
-- `decode_query(body: bytes, *, max_chars: int) -> str` explicitly decodes strict UTF-8 and parses JSON with the standard library. Reject duplicate object keys, nonstandard numeric constants, malformed or too deeply nested input, unpaired surrogates, a top-level value other than an object, extra or missing keys, and a `q` value other than a string with 400. Check decoded code point count before normalization and return 422 when over the limit.
+- `decode_query(body: bytes, *, max_chars: int) -> str` explicitly decodes strict UTF-8 and parses JSON with the standard library. Reject duplicate object keys, nonstandard numeric constants, malformed or too deeply nested input, unpaired surrogates, a top-level value other than an object, extra or missing keys, and a `q` value other than a string or array of strings with 400. Check each decoded string length and the array size before filtering and return 422 when over either limit. Join array entries with one ASCII space to produce one lookup query. An empty array decodes to an empty string.
 - `filter_query(query: str) -> str` retains each code point for which Python `str.isalpha()` is true, the literal digits `0` through `9`, or U+0020. Preserve order, spelling and all retained spaces. No transliteration, normalization, or separators inserted for removed characters. If the result is empty or contains only U+0020, return 404 before calling the repository.
 - `ProductRepository` is a typed protocol with async methods `sample(*, limit: int) -> tuple[Product, ...]` and `search(query: str, *, limit: int) -> tuple[Product, ...]`. Route code supplies a validated positive integer limit and search supplies a nonblank filtered query. Methods return at most `limit` unique products and raise an exception on failure. Implementations must avoid blocking the event loop, bound their own work, propagate task cancellation and close resources promptly.
 - `FixtureProductRepository(products: tuple[Product, ...] = SYNTHETIC_PRODUCTS)` implements the protocol. Reject invalid or duplicate records at construction. Sample `min(limit, count)` rows without replacement using `random.sample`. For search, split the query on ASCII spaces, discard empty pieces and case-fold each term. Include a row only if every term is a substring of its case-folded name. Use ascending numeric ID order and stop at `limit`. Sorting and case-folded names may be computed at construction.
@@ -162,11 +162,10 @@ Search parameters are `(filtered_query, filtered_query, limit)`. Use `utf8mb4` t
 | Task | Files | Coverage | Verification |
 | --- | --- | --- | --- |
 | T1. Define types and implement fixture lookup | `__init__.py`, `contracts.py`, `repository.py`, `fixture.py` | R1, R2, R3, R6 and AC1, AC2 | Import modules and use controlled async fixture calls to check stable keyword order, result cap, unique sample IDs and empty fixture behavior. |
-| T2. Implement query parsing and filtering | `query.py` | R2, R5 and AC2, AC5 | Check decoded length, valid mixed-language filtering, shape rejection and empty filtered output. |
+| T2. Implement query parsing and filtering | `query.py` | R2, R5 and AC2, AC5, AC7 | Check scalar and array shape, term count and length, mixed-language filtering, and empty filtered output. |
 | T3. Implement admission, body and lookup deadlines | `request_guard.py` | R3, R5, R6 and AC5 | Drive with local ASGI events and cooperative async stubs. Check fixed rate, burst and slot bounds, timeout, disconnect and reuse of capacity. |
-| T4. Wire the app and runtime dependencies | `app.py`, `pyproject.toml`, `uv.lock`, `.python-version` | R1, R2, R3, R4, R5, R6 and AC1, AC2, AC3, AC5, AC6 | Call both routed methods in process. Check status, headers, envelope, repository calls and generic errors. Verify the package entry point by launching locally and making a loopback smoke call. |
-| T5. Document standalone operations and SQL | `src/product_api/serve.sh` | Select a local Uvicorn launch mode through the locked uv project. |
-| `docs/code/api.md` | R2, R4, R5, R6 and AC4, AC5, AC6 | Inspect SQL text, placeholder counts and bindings. Inspect the diff for scope and follow the local verification commands. |
+| T4. Wire the app and runtime dependencies | `app.py`, `pyproject.toml`, `uv.lock`, `.python-version` | R1, R2, R3, R4, R5, R6 and AC1, AC2, AC3, AC5, AC6, AC7 | Call both routed methods in process. Check status, headers, envelope, repository calls and generic errors. Verify the package entry point by launching locally and making a loopback smoke call. |
+| T5. Document standalone operations and SQL | `src/product_api/serve.sh`, `docs/code/api.md` | R2, R4, R5, R6 and AC4, AC5, AC6 | Inspect SQL text, placeholder counts and bindings. Verify the documented launch commands and review the change set for scope. |
 
 ## Test notes
 
@@ -177,6 +176,7 @@ From the repository root, launch with `./src/product_api/serve.sh dev`, `./src/p
 - **AC4** inspects the fixed SQL and bindings only. No test runs live SQL.
 - **AC5** uses isolated tests for content type, shape, size, simulated delayed body delivery, synthetic repository deadlines, rate refill, slot exhaustion, client disconnect and cancellation. Use an injected monotonic clock for the rate bucket, events to coordinate concurrent calls, and short configured deadlines with scheduling tolerance. Assert a valid follow-up can acquire released capacity. Test against the app only.
 - **AC6** checks the launch command, direct dependency pins, and the change set for the standalone boundary.
+- **AC7** submits mixed-language array entries and checks that the repository receives one filtered, space-separated query in input order. Verify that 20 entries and 256 code points per entry are accepted within the body cap, exceeding either limit returns 422, a non-string entry returns 400, and empty or fully filtered arrays return 404. Assert that failures and empty queries skip the repository.
 - Resource acceptance targets are at most 8 in-flight admitted calls, a 20-request bucket replenishing 10 tokens per second, 4096 buffered request bytes per active body, and 4 random or 10 search results. The application deadlines are 2 seconds for the complete body and 0.5 seconds for repository work, with cooperative cleanup. No wall-clock production throughput target is specified.
 
 ## Risks and mitigations
