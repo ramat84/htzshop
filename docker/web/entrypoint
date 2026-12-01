@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+check_ready() {
+    local base address
+    address="$(cat /tmp/web-listen)" || return 1
+    base="$(printf '%s' "${HTZSHOP_BASE_PATH:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's|/*$||' -e 's|^/*||')" || return 1
+    wget -q -O /dev/null -T 2 -U htzshop-docker-healthcheck "http://$address:8080/${base:+$base/}"
+}
+
+if [[ ${1:-} == --check-ready ]]; then
+    check_ready
+    exit
+fi
+
 octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
 ipv4="(${octet}\.){3}${octet}"
 listen_addresses="${LISTEN_ADDRESSES:-0.0.0.0}"
@@ -22,8 +34,13 @@ while IFS= read -r line; do
 done < /etc/web/nginx.conf.template > /tmp/nginx.conf
 
 servers=()
+ready_pid=
 
 stop_servers() {
+    if [[ -n "$ready_pid" ]]; then
+        kill -TERM "$ready_pid" 2> /dev/null || true
+        wait "$ready_pid" 2> /dev/null || true
+    fi
     kill -TERM "${servers[@]}" 2> /dev/null || true
     wait "${servers[@]}" 2> /dev/null || true
 }
@@ -34,6 +51,15 @@ php-fpm --nodaemonize --fpm-config /etc/web/php-fpm.conf &
 servers+=("$!")
 nginx -e /dev/stderr -c /tmp/nginx.conf -g 'daemon off;' &
 servers+=("$!")
+
+announce_ready() {
+    until check_ready; do
+        sleep 1
+    done
+    printf '\n========================================\n          HTZSHOP IS READY\n========================================\n\n'
+}
+announce_ready &
+ready_pid=$!
 
 status=0
 wait -n "${servers[@]}" || status=$?

@@ -22,9 +22,8 @@ WORKDIR /srv/app
 USER 82:82
 EXPOSE 8080
 STOPSIGNAL SIGTERM
-HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --retries=12 \
-    CMD base="$(printf '%s' "$HTZSHOP_BASE_PATH" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's|/*$||' -e 's|^/*||')"; \
-    wget -q -O /dev/null -T 2 -U htzshop-docker-healthcheck "http://$(cat /tmp/web-listen):8080/${base:+$base/}"
+HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --start-interval=1s --retries=12 \
+    CMD ["web-entrypoint", "--check-ready"]
 ENTRYPOINT ["web-entrypoint"]
 
 FROM ${PYTHON_IMAGE} AS website-api-build
@@ -57,7 +56,7 @@ FROM python-api AS website-api
 COPY --from=website-api-build /opt/venv /opt/venv
 COPY src/product_api/*.py /srv/app/product_api/
 EXPOSE 8080
-HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --retries=12 \
+HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --start-interval=1s --retries=12 \
     CMD check-http 8080 website-api
 CMD ["sh", "-c", "exec uvicorn product_api.app:app --host \"${LISTEN_ADDRESS:-0.0.0.0}\" --port 8080 --workers 1 --no-proxy-headers --no-access-log"]
 
@@ -66,7 +65,7 @@ COPY --from=llm-api-build /opt/venv /opt/venv
 COPY services/llm-api/llm_api/ /srv/app/llm_api/
 COPY --chmod=0755 docker/llm-api/entrypoint /usr/local/bin/llm-api-entrypoint
 EXPOSE 8000
-HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --retries=12 \
+HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --start-interval=1s --retries=12 \
     CMD check-http 8000 llm-api
 ENTRYPOINT ["llm-api-entrypoint"]
 CMD ["uvicorn", "--factory", "llm_api.main:create", "--port", "8000", "--workers", "1", "--http", "h11", "--ws", "none", "--no-proxy-headers", "--no-server-header", "--no-access-log", "--log-level", "warning", "--timeout-keep-alive", "5", "--limit-concurrency", "128", "--timeout-graceful-shutdown", "30"]
@@ -83,7 +82,7 @@ COPY --chmod=0755 docker/common/check-listening /usr/local/bin/check-listening
 COPY --chmod=0755 docker/db/entrypoint /usr/local/bin/db-entrypoint
 VOLUME ["/tmp", "/run/mysqld"]
 USER 0:0
-HEALTHCHECK --interval=5s --timeout=3s --start-period=120s --retries=12 \
+HEALTHCHECK --interval=5s --timeout=3s --start-period=120s --start-interval=1s --retries=12 \
     CMD test -f /run/mysqld/htzshop-ready && check-listening 3306
 ENTRYPOINT ["db-entrypoint"]
 CMD ["mariadbd"]

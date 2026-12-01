@@ -15,4 +15,5 @@ class ImageSyntaxTests(unittest.TestCase):
         self.assertIn("check-http 8080 website-api", instructions["website-api"])
         self.assertIn("check-http 8000 llm-api", instructions["llm-api"])
         self.assertIn("htzshop-ready", instructions["db"])
-        self.assertIn("wget ", instructions["web"])
+        self.assertIn('["web-entrypoint", "--check-ready"]', instructions["web"])
+        self.assertIn("wget ", helpers.read("docker/web/entrypoint"))

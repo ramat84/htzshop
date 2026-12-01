@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import selectors
+import shutil
 import signal
 import subprocess
 import unittest
@@ -26,6 +28,14 @@ class WebEntrypointTests(WorkspaceTestCase):
         )
         self.workspace.install_shim("php-fpm")
         self.workspace.install_shim("nginx")
+        (self.workspace.tools / "sed").symlink_to(shutil.which("sed") or "/usr/bin/sed")
+        wget = self.workspace.shims / "wget"
+        wget.write_text(
+            '#!/bin/sh\n'
+            'touch "$PROBE_ATTEMPTED"\n'
+            'test -f "$PROBE_READY"\n'
+        )
+        wget.chmod(0o755)
         self.script: Path = self.workspace.repository / "docker/web/entrypoint"
 
     def run_script(self, listen: str | None) -> subprocess.CompletedProcess[str]:
@@ -33,7 +43,12 @@ class WebEntrypointTests(WorkspaceTestCase):
         return self.workspace.run([self.script], environment)
 
     def start(self, listen: str | None = None) -> subprocess.Popen[str]:
-        environment: dict[str, str] = {} if listen is None else {"LISTEN_ADDRESSES": listen}
+        environment = {
+            "PROBE_ATTEMPTED": str(self.tmp / "probe-attempted"),
+            "PROBE_READY": str(self.tmp / "probe-ready"),
+        }
+        if listen is not None:
+            environment["LISTEN_ADDRESSES"] = listen
         process: subprocess.Popen[str] = self.workspace.start_process([self.script], environment)
         self.addCleanup(process.communicate)
         self.addCleanup(process.kill)
@@ -46,6 +61,20 @@ class WebEntrypointTests(WorkspaceTestCase):
 
     def rendered(self) -> list[str]:
         return (self.tmp / "nginx.conf").read_text().splitlines()
+
+    def test_ready_banner_waits_for_successful_http_probe(self) -> None:
+        process = self.start()
+        wait_until((self.tmp / "probe-attempted").exists, "first readiness probe")
+        self.assertIsNotNone(process.stdout)
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            self.assertEqual([], selector.select(timeout=0))
+            (self.tmp / "probe-ready").touch()
+            self.assertTrue(selector.select(timeout=5))
+
+        process.send_signal(signal.SIGTERM)
+        stdout, _ = process.communicate(timeout=10)
+        self.assertEqual(1, stdout.count("HTZSHOP IS READY"))
 
     def test_invalid_listen_addresses_exit_1_and_start_nothing(self) -> None:
         values: tuple[str, ...] = (
