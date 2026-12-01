@@ -336,6 +336,15 @@ class DependencyTests(ApiCase):
 
 
 class LogTests(ApiCase):
+    def test_only_successful_health_checks_skip_request_logging(self) -> None:
+        service: Service = self.start()
+        self.assertEqual(service.request("GET", "/healthz", headers={"Host": "llm-api"}).status, 200)
+        self.assertEqual(service.request("GET", "/healthz", headers={"Host": "invalid-host"}).status, 404)
+        self.assertEqual(service.search("kettle").status, 200)
+
+        lines: list[Any] = service.log_lines(2)
+        self.assertEqual([line["status"] for line in lines], [404, 200])
+
     def test_logs_hold_no_query_credential_or_forged_line(self) -> None:
         def llm(_: Any) -> Answer:
             raise_detail: Answer = json_answer(500, {"message": "boom\nFORGED"})

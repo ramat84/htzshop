@@ -24,7 +24,7 @@ EXPOSE 8080
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --retries=12 \
     CMD base="$(printf '%s' "$HTZSHOP_BASE_PATH" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's|/*$||' -e 's|^/*||')"; \
-    wget -q -O /dev/null -T 2 "http://$(cat /tmp/web-listen):8080/${base:+$base/}"
+    wget -q -O /dev/null -T 2 -U htzshop-docker-healthcheck "http://$(cat /tmp/web-listen):8080/${base:+$base/}"
 ENTRYPOINT ["web-entrypoint"]
 
 FROM ${PYTHON_IMAGE} AS website-api-build

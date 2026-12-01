@@ -96,6 +96,7 @@ class Boundary:
                 await self._handle(scope, receive, send)
 
     async def _handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        health: bool = scope["path"] == HEALTH_PATH and scope["method"] == "GET"
         started: float = asyncio.get_running_loop().time()
         stats: RequestStats = RequestStats(uuid4().hex, time.monotonic())
         exchange: _Exchange = _Exchange(
@@ -103,7 +104,7 @@ class Boundary:
         )
         try:
             try:
-                self._admit(scope)
+                self._admit(scope, health)
             except ApiError as error:
                 record_failure(stats, error)
                 await exchange.run(exchange.refuse(error))
@@ -116,10 +117,10 @@ class Boundary:
             finally:
                 self._open_requests.release()
         finally:
-            self._write_log(stats, exchange.status)
+            if not (health and exchange.status == 200 and stats.reason == Reason.OK):
+                self._write_log(stats, exchange.status)
 
-    def _admit(self, scope: Scope) -> None:
-        health: bool = scope["path"] == HEALTH_PATH and scope["method"] == "GET"
+    def _admit(self, scope: Scope, health: bool) -> None:
         allowed: frozenset[str] = self._settings.allowed_hosts
         if health:
             allowed = allowed | HEALTH_HOST

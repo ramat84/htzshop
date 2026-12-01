@@ -10,7 +10,12 @@ http {
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
     server_tokens off;
-    access_log /dev/stdout;
+    map "$remote_addr|$server_addr|$http_user_agent|$request_method|$status" $log_request {
+        default 1;
+        # The probe connects to nginx from the same address it listens on.
+        ~^([0-9.]+)\|\1\|htzshop-docker-healthcheck\|GET\|2[0-9][0-9]$ 0;
+    }
+    access_log /dev/stdout combined if=$log_request;
 
     client_body_temp_path /tmp/nginx-client-body;
     proxy_temp_path /tmp/nginx-proxy;
