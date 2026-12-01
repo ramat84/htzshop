@@ -36,6 +36,10 @@ Act as a backend developer
             - When there's an exception in the run, for example - DB is not available
     - results
         - An array of results, empty if we get an 404 or 500 status codes
+            - id: integer
+            - name: string
+            - price: integer
+            - image_url: string
 
 #### Endpoint: Show random products
 - URL: /api/products/random
