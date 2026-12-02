@@ -50,6 +50,36 @@ By default, the importer inserts missing IDs and preserves existing products. Wi
 
 A failed database statement rolls back the product writes in that run. The database and table created during initialization can remain. If the connection fails before the importer can confirm a commit, restore access and rerun the same CSV with the same options.
 
+## Search enrichment
+
+The products table stores optional `keywords` (up to 512 characters) and `english_description` (up to 1,024 characters). Both use `utf8mb4_unicode_ci` and default to `NULL`. Apply the schema before starting the updated product API or running the backfill. Existing products stay searchable during the backfill, including rows with neither field filled.
+
+For an existing volume, schedule the schema upgrade during catalog maintenance. Back up the catalog and reserve disk space for a table copy. The upgrade permits reads during the copy, can block writes and takes exclusive metadata locks when updating the table definition. If the upgrade might exceed the 30-second startup schema deadline, apply it through the running DB service before restarting with the updated image:
+
+```bash
+docker compose exec -T db /srv/app/scripts/csv_importer_client.sh < migration/products.sql
+```
+
+Use the same checkout, Docker context and Compose project as the importer. Verify the two columns from an administrative session with:
+
+```sql
+SHOW FULL COLUMNS FROM htzshop.products
+WHERE Field IN ('keywords', 'english_description');
+```
+
+Run `./scripts/optimize.sh` when the database is healthy. Use `./scripts/optimize.sh --parallel 4` to generate and write up to four products concurrently. The default is one at a time. Each worker uses its own database session, and all workers finish the current page before the next page is read. It uses Python 3.14.10 or a later 3.14 patch and Docker Compose 2.33.1 or later. The script uses `uv` to load the project root's `.env` when present. Exported settings take precedence. Set `OPENAI_COMPATIBLE_BASE_URL` to the provider's API root and `OPENAI_COMPATIBLE_MODEL` to the chosen model ID. Set `OPENAI_COMPATIBLE_API_KEY` if required. Use HTTPS by default. Unauthenticated loopback HTTP is supported, and `LLM_FORCE_HTTP=true` enables other HTTP endpoints. Each eligible row sends its name, description, brand, category, subcategory and attributes to the configured provider. Each call has a 30-second deadline and a 64 KiB response limit.
+
+The backfill reads pages of up to 1,000 products with at least one missing field. It generates both proposed values outside write transactions. Each write fills only missing fields if the catalog text and prior enrichment still match the original read. Conflicts are eligible for a fresh read and generation on a later sweep. The command makes up to three sweeps and runs an eligibility check before reporting unresolved work. Rerun it after fixing an operational error or to retry eligible rows. Completed rows are skipped.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | Exhaustion confirmed. |
+| 1 | Rows remain eligible or an operational error ended the run. |
+| 2 | Usage or local provider configuration was invalid. |
+| 130 | The operation was interrupted. |
+
+Each write uses a single autocommit primary-key update with no row or metadata lock wait. The server update budget is 50 ms. The end-to-end acknowledgement interval for a confirmed write is a conservative bound on lock hold and includes client and server overhead. The runner reports confirmed intervals over 100 ms and gives elapsed time for writes with unconfirmed release. An interrupted or unconfirmed write can be resolved by rerunning the command, which rereads eligibility before generating or writing.
+
 ## Native MariaDB
 
 Install MariaDB 12.3 and initialize and start it through your distribution's MariaDB service. Bind TCP to `127.0.0.1` on your chosen port and leave administrative access on the local socket. Configure a private MariaDB options file for the administrative client with a `[client]` group and the service's usual socket and administrative credentials. Use that file to run the same schema SQL:

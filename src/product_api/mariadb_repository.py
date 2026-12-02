@@ -29,7 +29,8 @@ WHERE NOT EXISTS (
     SELECT 1 FROM terms
     WHERE LOCATE(
         term,
-        CONCAT_WS(' ', name, description, brand, category, subcategory, attributes)
+        CONCAT_WS(' ', name, description, brand, category, subcategory, attributes,
+                  keywords, english_description)
             COLLATE utf8mb4_unicode_ci
     ) = 0
 )

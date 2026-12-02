@@ -1,0 +1,116 @@
+{
+  "products": [
+    {
+      "id": 100001,
+      "name": "טוסטר לחיצה",
+      "description": "משטחי חימום מפוספסים לקליית כריכים",
+      "keywords": "מכבש כריכים panini press",
+      "english_description": "A sandwich toaster with ridged heating plates."
+    },
+    {
+      "id": 100002,
+      "name": "טוסטר לחיצה מיני",
+      "description": "משטחי חימום שטוחים לקליית לחם",
+      "keywords": "קלייה mini toaster",
+      "english_description": "A compact toaster with flat heating plates."
+    }
+  ],
+  "distractor_count": 3000,
+  "distractor": {
+    "name": "Saucepan",
+    "description": "A covered stainless steel pan for sauces and simmering.",
+    "keywords": "סיר saucepan",
+    "english_description": "A stainless steel pan with a lid."
+  },
+  "queries": [
+    {
+      "terms": [
+        "לחיצה",
+        "panini"
+      ],
+      "fallback": [
+        "טוסטר לחיצה"
+      ],
+      "expected_relevant_ids": [
+        100001
+      ],
+      "baseline_ids": [],
+      "enriched_ids": [
+        100001
+      ],
+      "shopper_query": "a lunchtime gift",
+      "agent_first_terms": [
+        "panini"
+      ]
+    },
+    {
+      "terms": [
+        "מכבש",
+        "ridged"
+      ],
+      "fallback": [
+        "טוסטר לחיצה"
+      ],
+      "expected_relevant_ids": [
+        100001
+      ],
+      "baseline_ids": [],
+      "enriched_ids": [
+        100001
+      ],
+      "shopper_query": "a kitchen gift",
+      "agent_first_terms": [
+        "ridged"
+      ]
+    },
+    {
+      "terms": [
+        "טוסטר",
+        "לחיצה"
+      ],
+      "fallback": [
+        "טוסטר"
+      ],
+      "expected_relevant_ids": [
+        100001,
+        100002
+      ],
+      "baseline_ids": [
+        100001,
+        100002
+      ],
+      "enriched_ids": [
+        100001,
+        100002
+      ],
+      "shopper_query": "a gift for breakfast",
+      "agent_first_terms": [
+        "טוסטר לחיצה"
+      ]
+    },
+    {
+      "terms": [
+        "Saucepan"
+      ],
+      "fallback": [
+        "pan"
+      ],
+      "expected_relevant_ids": [
+        101000,
+        101001
+      ],
+      "baseline_ids": [
+        101000,
+        101001
+      ],
+      "enriched_ids": [
+        101000,
+        101001
+      ],
+      "shopper_query": "a gift for cooking",
+      "agent_first_terms": [
+        "Saucepan"
+      ]
+    }
+  ]
+}
