@@ -105,7 +105,7 @@ Non-goals:
 
 ### AWS fit
 
-- **R23** Images use only bases published for `linux/amd64` and `linux/arm64`, listen on unprivileged ports, and need no capability or host feature that AWS Fargate does not offer. Documentation maps each container and setting to its AWS equivalent, including microVM isolation and Bedrock access.
+- **R23** Images target `linux/amd64` and use bases published for that platform, listen on unprivileged ports, and need no capability or host feature that AWS Fargate does not offer. Documentation maps each container and setting to its AWS equivalent, including microVM isolation and Bedrock access.
 
 ## Decisions
 
@@ -166,7 +166,7 @@ No criterion may be checked with a request to the API, a database query or a web
 | AC11 | Given a container's main process is killed, when observed, then the container restarts and becomes healthy | R12 |
 | AC12 | Given the running containers, when inspected, then they meet R17 and R18, with only documented exceptions | R17, R18 |
 | AC13 | Given the repository, images, image history and logs, when searched for the generated secrets, then none is found | R16, R19 |
-| AC14 | Given the build files and images, when inspected, then versions are pinned, build tools are absent, every base offers both architectures and ports are unprivileged | R20, R23 |
+| AC14 | Given the build files and images, when inspected, then versions are pinned, build tools are absent, every base supports `linux/amd64` and ports are unprivileged | R20, R23 |
 | AC15 | Given an engine with `runsc`, when the documented start runs, then every container runs under `runsc`, all are healthy, and AC4, AC5 and AC7 hold | R21 |
 | AC16 | Given an engine without `runsc` and a working Docker Sandboxes, when the documented start runs, then the stack is healthy inside a sandbox with only the WEB port published to host loopback; given neither, then nothing starts and the message names what is missing | R21 |
 | AC17 | Given default settings, when `docker compose up` runs where `runsc` is absent, then it fails instead of starting unsandboxed | R22 |

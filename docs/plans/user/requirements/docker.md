@@ -23,7 +23,7 @@ Set docker images and configuration
 ### Security
 - Secure the local containers, Use one file - docke-compose.yml
     - If gvisor is available, use it, otherwise - use docker sandboxes
-- In Production, set its own microvm in Amazon Bedrock
+- In Production, set its own microvm
 
 ### Container Limitations
 - DB: should only expose the mariadb port to other containers, not to the host machine
@@ -33,7 +33,7 @@ Set docker images and configuration
 - AWS EMULATOR: a machine that installs aws emulator to test bedrock api, only used in dev env
 
 ### Target production infrastructure
-- Continaers should be close as possible Amazon Bedrock infrastructure, and deployed to aws
+- Continaers should be close as possible to AWS infrastructure
 
 ### Local infrastructure
 - Use Fixed IP addresses

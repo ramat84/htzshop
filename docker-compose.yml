@@ -6,6 +6,7 @@ x-settings:
   sandbox_template: "${SANDBOX_TEMPLATE:-docker.io/sbx/shell-docker-image@sha256:971ede1d6836965d8f852ab235e1b6cde766984e70a740c150dfce9d4bb91b38}"
 
 x-sandboxed: &sandboxed
+  platform: linux/amd64
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]

@@ -44,7 +44,7 @@ Never installed or configured by the project.
 
 ## Technology
 
-Image digests are multi-architecture index digests, checked on 2026-11-30 to offer `linux/amd64` and `linux/arm64`.
+The pinned image indexes were checked on 2026-11-30 for `linux/amd64` support. The target platform is `linux/amd64`.
 
 | Use | Pinned reference | Reason | Rejected / trade-off |
 |---|---|---|---|
@@ -438,7 +438,7 @@ Build downloads inside the sandbox need the user's policy to allow the image reg
 
 | Local | AWS |
 |---|---|
-| `web`, `llm-api`, `website-api` images | One ECS Fargate service each; images in ECR, built with `docker buildx build --platform linux/amd64,linux/arm64 --target <name> --push` |
+| `web`, `llm-api`, `website-api` images | One ECS Fargate service each with task CPU architecture `X86_64`. Build and push images to ECR with `docker buildx build --platform linux/amd64 --target <name> --push` |
 | gVisor or Docker Sandbox | Fargate runs each task in its own isolated virtual environment (microVM). AgentCore is not used |
 | `db` | Amazon RDS for MariaDB in a series RDS offers; root secret from Secrets Manager; enable and require TLS |
 | `aws-emulator`, endpoint and dummy credentials | None: Amazon Bedrock Runtime |
@@ -517,7 +517,7 @@ In order. `D` means `--env-file docker/modes/dev.env`. No verification sends an 
 | T9 | `scripts/start.sh` | R15, R21, R22; AC10, AC15, AC16 | `bash -n`; every row of its tables and every exit code, using the `docker` shim in Test notes; the settings cases of Test notes (hostile values, `$` in values, the `SECRETS_DIR` handed to the sandbox script); real `--dev` start on a `runsc` engine |
 | T10 | `scripts/start-sandbox.sh` | R21; AC16 | `bash -n`; with `docker` and `sbx` shims: each missing item gives exit 3 and no `create`; an `sbx` that never returns in step 1 or in the engine wait ends with exit 3 within the bound plus 2 s and leaves no process behind, including a descendant that holds the output pipe of a `$( )` capture, on timeout, on normal exit, on `INT` and `TERM` to the script and when the script is killed; non-ASCII values (`é`, `²`, `５０`, `ß`) exit 2 under `LANG=en_US.UTF-8`, where that locale exists; the recorded `sbx` calls match the steps, the secret appears in no argument, one publish with a loopback spec. Real sandbox run only where already usable; never sign in |
 | T11 | `docs/code/docker-local.md`, `docker-sandbox.md`, `docker-aws.md` | R7, R9, R10, R23; AC18 | Follow the local steps from a clean checkout; each address, setting and container in the files appears with its AWS equivalent; the accepted limit is stated per runtime as in B3 of the QA report |
-| T12 | Static review of repository and images | R2, R4, R5, R19, R20, R23; AC2, AC13, AC14 | One `Dockerfile`, one Compose file; this task adds no `*.php` or `*.py` file, and no image has one in `/srv/app`; no build tool in images; every `FROM` pinned and offering both architectures; ports above 1023 |
+| T12 | Static review of repository and images | R2, R4, R5, R19, R20, R23; AC2, AC13, AC14 | One `Dockerfile`, one Compose file; this task adds no `*.php` or `*.py` file, and no image has one in `/srv/app`; no build tool in images; every `FROM` pinned and supporting `linux/amd64`; ports above 1023 |
 
 ### Traceability
 
@@ -589,7 +589,7 @@ python3 -m unittest discover --start-directory tests/docker --top-level-director
 | AC11 | Inside: `db` and `aws-emulator` `kill -TERM 1`; `web` `kill -KILL "$(cat /tmp/nginx.pid)"`; APIs `kill -KILL "$(cat /tmp/idle.pid)"`. Restart count rises and health returns. `docker kill` does not trigger a restart |
 | AC12 | `docker inspect` runtime, user, read-only, capabilities, security options, limits, privileged, network mode, mounts (no anonymous volume, no socket); `CapEff` zero inside |
 | AC13 | Search Git files, `docker history --no-trunc`, an export of each image, container inspect output and logs for the secret value |
-| AC14 | `FROM` digests, requirement hashes, tool absence, `docker buildx imagetools inspect` for both platforms, port numbers |
+| AC14 | `FROM` digests, requirement hashes, tool absence, `docker buildx imagetools inspect` for `linux/amd64` support, port numbers |
 | AC15 | Documented start on a `runsc` engine: every `HostConfig.Runtime` is `runsc`, `uname -r` inside contains `gvisor`; repeat AC4, AC5, AC7 |
 | AC16 | Shims first on `PATH`. A `docker` shim passes everything to the real command except `info` (returns a chosen runtime list) and records `compose up` and `down` instead of running them when testing selection. An `sbx` shim succeeds or fails per command and records arguments. "Neither": exit 3, missing items named, no `create`. Where `/dev/kvm` is not accessible, a `uname` shim reporting another system skips that check in the success cases |
 | AC17 | Rendered default runtime is `runsc`; with `CONTAINER_RUNTIME` naming a runtime the engine lacks, `up` fails and no container runs |
@@ -636,7 +636,6 @@ Conditionally verifiable:
 | Root-not-remote rests on configuration; no connection is allowed to prove it | Inspect the settings; re-check when the MariaDB image changes |
 | Static host entries, MACs and listen addresses drift from the network table | One rule per connection; matrix test |
 | A different gVisor release, platform or runtime flag behaves differently | Tests run on the runtime; `CONTAINER_RUNTIME=runc` is the explicit way out |
-| `arm64` images not built; only base images and packages published for it | Build with `buildx` for both platforms before release |
 | No request is ever made to the emulator | Its Bedrock support rests on its documentation and source; the LLM API task must verify it |
 | Idle containers are healthy while doing nothing | Documented; API tasks replace command and health check |
 | Plain `docker compose up` after a mode change can keep the old network and emulator | Documented `down`; the script always does it |

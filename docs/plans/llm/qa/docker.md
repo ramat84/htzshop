@@ -77,7 +77,7 @@ All four are fixed in round 1 and verified. The sections below describe them as 
 | AC11 | pass | sanity, performance (about 6 s; bound 90 s) |
 | AC12 | pass | sanity |
 | AC13 | pass | sanity, syntax. Git-tracked checks become effective once the files are committed |
-| AC14 | pass | syntax. Both architectures offered by every base; `arm64` not built |
+| AC14 | pass | Syntax. The recorded run verified that every base supports `linux/amd64`. |
 | AC15 | pass | sanity, regression, and a final documented start from a clean copy |
 | AC16 | **unverified** | "Neither" half and the sequence of `sbx` calls pass with shims (unit). The real sandbox half has not been run; the owner decided to keep it unverified |
 | AC17 | **unverified** | Substitute passes: rendered default is `runsc`, and an absent runtime starts nothing. The literal test is skipped because the engine has `runsc` |
@@ -103,7 +103,7 @@ Each type was run against scratch copies with broken behaviour and turned red. E
 
 ## Gaps
 
-- Never executed: a real Docker Sandbox, an engine without `runsc`, the minimum Docker and Compose versions, `arm64` images, AWS, macOS.
+- Never executed: a real Docker Sandbox, an engine without `runsc`, the minimum Docker and Compose versions, AWS, macOS.
 - The emulator's Bedrock support and real Bedrock, because no request is allowed.
 - Cold build time excludes base image downloads; performance was measured only in dev mode under `runsc`.
 - Tests that need internet or a non-loopback resolver file skip where the host has none.

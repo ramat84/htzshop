@@ -26,6 +26,7 @@
 | Does "no app files" also cover the third-party `.py` files the AWS SDK installs in the LLM API image? | No, they are allowed (2026-11-30) | user |
 | "Mysql client" in WEB? | Command-line client and PHP `mysqli` | you |
 | WEBSITE API language? | PHP | you |
+| Which image architecture is required? | Target `linux/amd64` only. Drop the ARM requirement from the plan, design and QA criteria. | user |
 
 ## Web calls
 
