@@ -51,8 +51,8 @@ class SettingsTests(unittest.TestCase):
         settings: Any = load_settings(clean_env())
         self.assertEqual(
             (settings.max_llm_calls, settings.max_searches, settings.max_terms_per_step,
-             settings.max_results, settings.body_timeout_seconds, settings.request_timeout_seconds),
-            (4, 3, 3, 24, 5, 25),
+             settings.max_candidates_per_step, settings.max_results, settings.body_timeout_seconds, settings.request_timeout_seconds),
+            (4, 4, 3, 20, 20, 5, 25),
         )
 
     def test_missing_required_setting_is_named(self) -> None:

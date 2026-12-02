@@ -42,11 +42,11 @@ The standalone launcher loads the root `.env` via uv for the LLM API process. Pr
 | Limit | Default | Recommended |
 | --- | --- | --- |
 | `LLM_API_MAX_LLM_CALLS` | 4 | 2 to 6 |
-| `LLM_API_MAX_SEARCHES` | 3 | 1 to 5 catalog lookups per agent request, including separate term lookups |
+| `LLM_API_MAX_SEARCHES` | 4 | 1 to 5 catalog lookups per agent request, including separate term lookups |
 | `LLM_API_MAX_TERMS_PER_STEP` | 3 | 1 to 5 |
-| `LLM_API_MAX_CANDIDATES_PER_STEP` | 16 | 1 to 20 |
+| `LLM_API_MAX_CANDIDATES_PER_STEP` | 20 | 1 to 20 |
 | `LLM_API_MAX_OUTPUT_TOKENS` | 1024 | 256 to 4096 |
-| `LLM_API_MAX_RESULTS` | 24 | 1 to 50 |
+| `LLM_API_MAX_RESULTS` | 20 | 1 to 50 |
 | `LLM_API_BODY_TIMEOUT_SECONDS` | 5 | 1 to 10 |
 | `LLM_API_REQUEST_TIMEOUT_SECONDS` | 25 | 5 to 60, greater than the body timeout |
 | `LLM_API_LLM_READ_TIMEOUT_SECONDS` | 10 | 1 to 30 |
