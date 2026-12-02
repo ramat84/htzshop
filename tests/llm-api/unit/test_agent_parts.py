@@ -10,7 +10,7 @@ from unittest.mock import patch
 import httpx2
 from support import clean_env
 
-from llm_api.actions import Reject, Search, Select, Tool, first_message, parse_action, tool_specs
+from llm_api.actions import SYSTEM_PROMPT, Reject, Search, Select, Tool, first_message, parse_action, tool_specs
 from llm_api.agent import SearchAgent
 from llm_api.candidates import Candidates
 from llm_api.errors import Reason, ServiceError
@@ -86,6 +86,17 @@ class ParseActionTests(unittest.TestCase):
         message: Any = first_message('a "b"')
         self.assertEqual(message["role"], "user")
         self.assertEqual(json.loads(message["content"][0]["text"]), {"shopper_query": 'a "b"'})
+
+    def test_first_message_adds_initial_products_as_data(self) -> None:
+        message: Any = first_message("a", [{"id": "P1", "name": "one"}])
+        self.assertEqual(
+            json.loads(message["content"][0]["text"]),
+            {"shopper_query": "a", "initial_products": [{"id": "P1", "name": "one"}]},
+        )
+
+    def test_instructions_do_not_stop_at_four_products(self) -> None:
+        self.assertNotIn("When you have four useful products", SYSTEM_PROMPT)
+        self.assertIn("every relevant retrieved ID", SYSTEM_PROMPT)
 
     def test_tool_specs_offer_only_requested_tools(self) -> None:
         specs: Any = tool_specs(FIRST, settings())
@@ -282,6 +293,36 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(len(llm.messages[2]), 1)
         self.assertEqual((deadlines, stats.llm_calls, stats.searches), ([True], 4, 2))
 
+    def test_initial_products_are_shown_and_selectable(self) -> None:
+        llm, web = ScriptedLlm(search("a"), select("P2", "P1")), ScriptedWebApi([P2])
+        self.assertEqual(self._run(llm, web, initial=[P1]), (Outcome.FOUND, [P2, P1]))
+        first: Any = json.loads(llm.messages[0][0]["content"][0]["text"])
+        self.assertEqual(first["initial_products"], [P1])
+
+    def test_initial_products_are_selectable_on_the_retry(self) -> None:
+        llm = ScriptedLlm(search("a"), select(), search("b"), select("P1"))
+        result = self._run(llm, ScriptedWebApi(), initial=[P1])
+        self.assertEqual(result, (Outcome.FOUND, [P1]))
+
+    def test_step_limit_keeps_products_from_every_query(self) -> None:
+        pages = [[{"id": f"{page}{i}", "name": "x"} for i in range(10)] for page in "ABC"]
+        llm = ScriptedLlm(search("a", "b", "c"), select("A0", "B0", "C0"))
+        result = self._run(llm, ScriptedWebApi(*pages), LLM_API_MAX_CANDIDATES_PER_STEP="3")
+        self.assertEqual(result, (Outcome.FOUND, [page[0] for page in pages]))
+
+    def test_up_to_twenty_selected_products_are_returned(self) -> None:
+        pages = [[{"id": f"P{page * 10 + i}", "name": "x"} for i in range(10)] for page in range(3)]
+        for count, expected in ((20, 20), (25, 20)):
+            with self.subTest(count=count):
+                llm = ScriptedLlm(
+                    search("a", "b"), search("c"), select(*(f"P{i}" for i in range(count)))
+                )
+                outcome, products = self._run(llm, ScriptedWebApi(*pages))
+                self.assertEqual(
+                    (outcome, [item["id"] for item in products]),
+                    (Outcome.FOUND, [f"P{i}" for i in range(expected)]),
+                )
+
     def test_rejection_first_makes_no_web_api_call(self) -> None:
         llm, web = ScriptedLlm(reject()), ScriptedWebApi()
         self.assertEqual(self._run(llm, web), (Outcome.IRRELEVANT, []))
@@ -336,9 +377,14 @@ class AgentTests(unittest.TestCase):
         self.assertEqual([item["role"] for item in last], ["user", "assistant", "user"])
         self.assertEqual(set(last[2]["content"][0]), {"toolResult"})
 
-    def _run(self, llm: ScriptedLlm, web: ScriptedWebApi, query: str = "kettle") -> tuple[Outcome, list[Any]]:
+    def _run(
+        self, llm: ScriptedLlm, web: ScriptedWebApi, query: str = "kettle",
+        initial: list[Any] | None = None, **overrides: str,
+    ) -> tuple[Outcome, list[Any]]:
         stats: RequestStats = RequestStats("id", 0.0)
-        result: Any = asyncio.run(SearchAgent(llm, web, settings()).search(query, stats, lambda: None))
+        agent = SearchAgent(llm, web, settings(**overrides))
+        seeds: dict[str, Any] = {} if initial is None else {"initial": initial}
+        result: Any = asyncio.run(agent.search(query, stats, lambda: None, **seeds))
         self.assertEqual((stats.llm_calls, stats.searches), (len(llm.offered), len(web.calls)))
         return result.outcome, result.products
 

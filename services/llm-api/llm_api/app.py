@@ -27,15 +27,16 @@ from llm_api.limits import Capacity, CircuitBreaker, ClientRateLimiter, TokenBuc
 from llm_api.llm import ClaudeLlm, Llm, OpenAiCompatibleLlm
 from llm_api.messages import AnswerTooLarge, Outcome, envelope, public_product
 from llm_api.request_body import check_content_headers, parse_query, read_body
-from llm_api.request_log import RequestLog, RequestStats
+from llm_api.request_log import RequestLog
 from llm_api.settings import Provider, Settings
 from llm_api.text import filter_text
-from llm_api.web_api import HttpWebApi, Product, WebApi
+from llm_api.web_api import HttpWebApi, Product, WebApi, product_key
 
 ENDPOINT_PATH: Final[str] = "/api/products/agent-search"
 ALLOWED_METHOD: Final[str] = "POST"
 SECRET_BYTES: Final[int] = 32
 GLOBAL_SLOT: Final[int] = 0
+FULL_CATALOG_PAGE: Final[int] = 10
 RESULT_REASONS: Final[dict[Outcome, Reason]] = {
     Outcome.FOUND: Reason.OK,
     Outcome.NO_RESULTS: Reason.NO_RESULTS,
@@ -137,24 +138,36 @@ class _Service:
         if not self._search_slots.try_acquire():
             raise _overloaded(Reason.CONCURRENCY)
         try:
-            if self._llm is not None and not self._llm.has_free_worker():
-                raise _overloaded(Reason.WORKERS)
             wait: int = self._global_limiter.take(GLOBAL_SLOT)
             if wait:
                 raise ApiError(Outcome.RATE_LIMITED, Reason.GLOBAL_RATE, retry_after=wait)
-            work: Coroutine[Any, Any, AgentResult] = (
-                self._agent.search(query, context.stats, context.extend_deadline)
-                if self._agent is not None
-                else self._keyword_search(original_query, context.stats)
+            return await _until_disconnect(
+                self._search_catalog_then_agent(query, original_query, context), receive
             )
-            return await _until_disconnect(work, receive)
         finally:
             self._search_slots.release()
 
-    async def _keyword_search(self, query: str, stats: RequestStats) -> AgentResult:
-        stats.searches += 1
-        products: list[Product] = (await self._web_api.search((query,)))[: self._max_results]
-        return AgentResult(Outcome.FOUND if products else Outcome.NO_RESULTS, products)
+    async def _search_catalog_then_agent(
+        self, query: str, original_query: str, context: RequestContext
+    ) -> AgentResult:
+        context.stats.searches += 1
+        products: list[Product] = await self._web_api.search((original_query,))
+        if self._agent is None:
+            outcome = Outcome.FOUND if products else Outcome.NO_RESULTS
+            return AgentResult(outcome, products[: self._max_results])
+
+        unique: dict[str, Product] = {}
+        for product in products:
+            if (key := product_key(product)) is not None:
+                unique.setdefault(key, product)
+        if len(unique) >= FULL_CATALOG_PAGE:
+            return AgentResult(Outcome.FOUND, list(unique.values())[: self._max_results])
+
+        if self._llm is not None and not self._llm.has_free_worker():
+            raise _overloaded(Reason.WORKERS)
+        return await self._agent.search(
+            query, context.stats, context.extend_deadline, initial=tuple(unique.values())
+        )
 
 
 def _create_routes(service: _Service) -> FastAPI:

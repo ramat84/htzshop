@@ -59,8 +59,8 @@ class SearchTest(ServiceCase):
             {"status_code": 200, "status_text": designed_text("FOUND"), "results": [PRODUCTS[1], {key: value for key, value in PRODUCTS[0].items() if key != "attributes"}]},
         )
         self.assertIs(type(reply.json["results"][0]["price"]), int)
-        self.assertEqual(catalog.requests, [{"q": ["שיער כלבים"]}, {"q": ["vacuum"]}])
-        self.assertEqual([path for path, _, _ in catalog.raw_requests], ["/api/products/search"] * 2)
+        self.assertEqual(catalog.requests, [{"q": [QUERY]}, {"q": ["שיער כלבים"]}, {"q": ["vacuum"]}])
+        self.assertEqual([path for path, _, _ in catalog.raw_requests], ["/api/products/search"] * 3)
         self.assertEqual(len(llm.requests), 2)
         self.assertEqual(
             {name: reply.headers.get(name) for name in documented_headers()}, documented_headers()
@@ -80,7 +80,10 @@ class SearchTest(ServiceCase):
             self.assert_empty_answer(reply, 400, "IRRELEVANT")
         self.assertEqual({reply.body for reply in replies}, {replies[0].body})
         self.assertEqual(len(llm.requests), 2, "only the two irrelevant queries may reach the LLM")
-        self.assertEqual(catalog.requests, [])
+        self.assertEqual(
+            catalog.requests,
+            [{"q": ["What is the weather today in France"]}, {"q": ["מה מזג האוויר היום בצרפת"]}],
+        )
 
     def test_empty_after_filter_query_answers_advice_without_any_dependency_call(self) -> None:
         llm: StandIn = self.stand_in(reject)
@@ -98,7 +101,7 @@ class SearchTest(ServiceCase):
         service: DocumentedService = self.start(llm, catalog)
 
         self.assert_empty_answer(service.search(QUERY), 404, "NO_RESULTS")
-        self.assertEqual(len(catalog.requests), 2)
+        self.assertEqual(len(catalog.requests), 3)
 
     def test_products_without_selection_answer_404_with_empty_results(self) -> None:
         llm: StandIn = self.stand_in(search_then_select(["couch"], []))

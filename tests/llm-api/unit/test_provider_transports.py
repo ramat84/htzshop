@@ -43,9 +43,13 @@ class ProviderTransportTests(unittest.IsolatedAsyncioTestCase):
         await self._round_trip(claude=False)
 
     async def _round_trip(self, *, claude: bool) -> None:
-        settings: Settings = load_settings(CLAUDE if claude else COMPATIBLE)
+        settings: Settings = load_settings(
+            {**(CLAUDE if claude else COMPATIBLE), "LLM_API_MAX_SEARCHES": "3"}
+        )
+        original_query = " !Quiet   Kettle! "
         q1, q2, q3 = ("unmatched",), ("Quiet",), ("קומקום",)
         catalog_cases: dict[tuple[str, ...], list[dict[str, str | int]]] = {
+            (original_query,): [],
             q1: [],
             q2: [product(1, "Travel kettle")],
             q3: [product(2, "Quiet Kettle"), product(3, "קומקום")],
@@ -70,6 +74,7 @@ class ProviderTransportTests(unittest.IsolatedAsyncioTestCase):
             })
 
         def provider(request: httpx2.Request) -> httpx2.Response:
+            self.assertEqual(catalog_calls[0], (original_query,))
             step: int = len(provider_calls)
             provider_calls.append(request)
             name, arguments = actions[step]
@@ -138,10 +143,10 @@ class ProviderTransportTests(unittest.IsolatedAsyncioTestCase):
         app: ASGIApp = create_app(settings, llm=adapter, web_api=catalog_api)
         async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app),
                                     base_url="http://llm-api") as client:
-            response: httpx2.Response = await client.post(PATH, json={"q": " !Quiet   Kettle! "})
+            response: httpx2.Response = await client.post(PATH, json={"q": original_query})
 
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(catalog_calls, [q1, q2, q3])
+        self.assertEqual(catalog_calls, [(original_query,), q1, q2, q3])
         self.assertEqual([p["id"] for p in response.json()["results"]], [2, 3, 1])
         self.assertTrue(all(p.keys() == {"id", "name", "price", "image_url"}
                             for p in response.json()["results"]))

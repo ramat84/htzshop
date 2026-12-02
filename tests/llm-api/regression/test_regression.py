@@ -79,7 +79,7 @@ class ConnectionTests(unittest.TestCase):
         with service.open_socket() as client:
             client.sendall(request * 3)
             self.assertTrue(closed_by_server(client, b""))
-        self.assertEqual(len(self.web.requests), 1)
+        self.assertEqual(len(self.web.requests), 2)
 
     def test_refused_dripping_clients_do_not_lock_out_a_normal_request(self) -> None:
         service: Service = self.start(limit_concurrency=10, LLM_API_MAX_OPEN_REQUESTS="8")
@@ -144,7 +144,7 @@ class RetryTests(unittest.TestCase):
 
         with StandIn(llm) as provider, StandIn(web_api({"id": "P1", "name": "x", "price": 1, "image_url": "/placeholder"})) as web, Service(provider.url, web.url) as service:
             self.assertEqual(service.search("a").status, 200)
-        self.assertEqual((len(calls), web.requests), (3, [{"q": ["a"]}]))
+        self.assertEqual((len(calls), web.requests), (3, [{"q": ["a"]}, {"q": ["a"]}]))
 
     def test_service_contents_hold_no_database_access(self) -> None:
         for path in SERVICE_DIR.rglob("*.py"):

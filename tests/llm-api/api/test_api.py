@@ -65,12 +65,39 @@ class ApiCase(unittest.TestCase):
 
 
 class SearchTests(ApiCase):
+    def test_full_catalog_page_bypasses_llm(self) -> None:
+        query = "  Kettle-XL?!  "
+        products = [{**P1, "id": f"P{index}"} for index in range(10)]
+        service = self.start(web=web_api(*products))
+        reply = service.search(query)
+        self.check(reply, 200)
+        self.assertEqual(reply.json["results"], products)
+        self.assertEqual(self.web.requests, [{"q": [query]}])
+        self.assertEqual(self.llm.requests, [])
+
+    def test_nine_distinct_results_reach_the_llm(self) -> None:
+        products = [{**P1, "id": f"P{index}"} for index in range(9)]
+        service = self.start(web=web_api(*products, products[0]))
+        reply = service.search("kettle")
+        self.check(reply, 200)
+        self.assertEqual([item["id"] for item in reply.json["results"]], ["P2", "P1"])
+        self.assertEqual(self.web.requests, [{"q": ["kettle"]}, {"q": ["one"]}])
+        self.assertEqual(len(self.llm.requests), 2)
+
+    def test_direct_match_missing_from_agent_lookups_can_be_selected(self) -> None:
+        def web(request: Any) -> Answer:
+            return found(P1 if request["q"] == ["kettle"] else P2)
+
+        reply = self.start(web=web).search("kettle")
+        self.check(reply, 200)
+        self.assertEqual(reply.json["results"], [P2, P1])
+
     def test_found_products_are_unchanged_and_in_llm_order(self) -> None:
         service: Service = self.start()
         reply: Reply = service.search("מתנה kettle")
         self.check(reply, 200)
         self.assertEqual(reply.json["results"], [P2, P1])
-        self.assertEqual(self.web.requests, [{"q": ["one"]}])
+        self.assertEqual(self.web.requests, [{"q": ["מתנה kettle"]}, {"q": ["one"]}])
 
     def test_no_match_is_404(self) -> None:
         self.check(self.start(search_then_select(["one"], []), web_api()).search("kettle"), 404)
@@ -92,16 +119,16 @@ class SearchTests(ApiCase):
         reply = service.search("kettle")
         self.check(reply, 200)
         self.assertEqual(reply.json["results"], [P2])
-        self.assertEqual(self.web.requests, [{"q": ["one"]}, {"q": ["two"]}])
+        self.assertEqual(self.web.requests, [{"q": ["kettle"]}, {"q": ["one"]}, {"q": ["two"]}])
 
-    def test_irrelevant_query_is_fixed_400_without_web_api_call(self) -> None:
+    def test_irrelevant_query_is_fixed_400_after_initial_web_api_call(self) -> None:
         service: Service = self.start(irrelevant)
         replies: list[Reply] = [service.search("What is the weather today in France"), service.search("מה מזג האוויר")]
         for reply in replies:
             self.check(reply, 400)
             self.assertEqual(reply.json["status_text"], IRRELEVANT)
         self.assertEqual(replies[0].body, replies[1].body)
-        self.assertEqual(self.web.requests, [])
+        self.assertEqual(self.web.requests, [{"q": ["What is the weather today in France"]}, {"q": ["מה מזג האוויר"]}])
 
     def test_query_without_allowed_characters_is_400_without_calls(self) -> None:
         service: Service = self.start()
@@ -110,7 +137,7 @@ class SearchTests(ApiCase):
         self.assertEqual((self.llm.requests, self.web.requests), ([], []))
 
     def test_llm_receives_only_filtered_query(self) -> None:
-        service: Service = self.start()
+        service: Service = self.start(web=web_api())
         service.search("<b>צ׳יפס</b> don't; DROP\u202e-1 Привет 日本")
         sent: Any = json.loads(self.llm.requests[0]["messages"][0]["content"][0]["text"])
         self.assertEqual(sent, {"shopper_query": "b ציפס b dont DROP 1 Привет 日本"})
@@ -118,7 +145,7 @@ class SearchTests(ApiCase):
     def test_llm_terms_are_filtered_before_web_api(self) -> None:
         service: Service = self.start(search_then_select(["a';--\u202eb", "!!", "x*"], ["P1"]))
         self.check(service.search("kettle"), 200)
-        self.assertEqual(self.web.requests, [{"q": ["a b"]}, {"q": ["x"]}])
+        self.assertEqual(self.web.requests, [{"q": ["kettle"]}, {"q": ["a b"]}, {"q": ["x"]}])
 
     def test_exact_name_is_first_even_when_llm_ranks_it_last(self) -> None:
         service: Service = self.start(search_then_select(["one"], ["P2", "P1"]))
@@ -271,7 +298,7 @@ class LimitTests(ApiCase):
         self.assertEqual(service.log_lines(1, 8)[0]["reason"], "disconnected")
         release.set()
         self.check(service.search("!"), 400)
-        self.assertEqual((len(self.llm.requests), self.web.requests), (1, []))
+        self.assertEqual((len(self.llm.requests), self.web.requests), (1, [{"q": ["a"]}]))
 
 
 class DependencyTests(ApiCase):
@@ -346,6 +373,8 @@ class DependencyTests(ApiCase):
             return tool_answer("select_products", {"product_ids": [p["id"] for p in products]})
 
         def web(request: Any) -> Answer:
+            if request["q"] == ["kettle"]:
+                return web_api()(request)
             return found(*(products[:3] if request["q"] == ["term0"] else products[3:]))
 
         reply: Reply = self.start(llm, web).search("kettle")

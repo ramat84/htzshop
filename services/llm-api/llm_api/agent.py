@@ -1,5 +1,6 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import zip_longest
 from time import monotonic
 from typing import Final
 
@@ -44,14 +45,22 @@ class SearchAgent:
         self._settings: Settings = settings
 
     async def search(
-        self, query: str, stats: RequestStats, extend_deadline: Callable[[], None]
+        self,
+        query: str,
+        stats: RequestStats,
+        extend_deadline: Callable[[], None],
+        initial: Sequence[Product] = (),
     ) -> AgentResult:
-        run = _Run(self._llm, self._web_api, self._settings, query, stats, SYSTEM_PROMPT)
+        run = _Run(
+            self._llm, self._web_api, self._settings, query, stats, SYSTEM_PROMPT, initial
+        )
         result = await run.result()
         if result.outcome is not Outcome.NO_RESULTS:
             return result
         extend_deadline()
-        retry = _Run(self._llm, self._web_api, self._settings, query, stats, RETRY_PROMPT)
+        retry = _Run(
+            self._llm, self._web_api, self._settings, query, stats, RETRY_PROMPT, initial
+        )
         retried = await retry.result()
         return retried if retried.outcome is Outcome.FOUND else result
 
@@ -65,16 +74,19 @@ class _Run:
         query: str,
         stats: RequestStats,
         prompt: str,
+        initial: Sequence[Product],
     ) -> None:
         self._llm: Llm = llm
         self._web_api: WebApi = web_api
         self._settings: Settings = settings
         self._stats: RequestStats = stats
         self._prompt: str = prompt
-        self._messages: list[Message] = [first_message(query)]
         self._candidates: Candidates = Candidates(
             query, settings.max_candidates_per_step, settings.max_results
         )
+        self._messages: list[Message] = [
+            first_message(query, self._candidates.add(initial))
+        ]
         self._calls_left: int = settings.max_llm_calls
         self._searches_left: int = settings.max_searches
         self._searched_queries: set[tuple[str, ...]] = set()
@@ -150,7 +162,7 @@ class _Run:
         )
 
     async def _search_terms(self, terms: tuple[str, ...]) -> list[Product]:
-        found: list[Product] = []
+        pages: list[list[Product]] = []
         reserve: int = int(self._calls_left > 1 and self._searches_left > 1)
         unsearched: list[str] = [
             term for term in terms if (term.casefold(),) not in self._searched_queries
@@ -158,8 +170,13 @@ class _Run:
         for index, term in enumerate(unsearched[: self._searches_left - reserve]):
             if index and self._search_window_ended():
                 break
-            found.extend(await self._lookup((term,)))
-        return found
+            pages.append(await self._lookup((term,)))
+        return [
+            product
+            for rank in zip_longest(*pages)
+            for product in rank
+            if product is not None
+        ]
 
     async def _lookup(self, terms: tuple[str, ...]) -> list[Product]:
         self._searches_left -= 1
