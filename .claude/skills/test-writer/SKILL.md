@@ -30,3 +30,9 @@ Read `docs/plans/llm/agents/test-writer.md` in full and follow it in this sessio
 - The resolved file is its input.
 - The rest of the request is part of the user's request.
 - Running this skill is the user's request to start the subagents the agent file names.
+
+## Related skills
+
+- **/implementor**: to fix the bugs in `docs/plans/llm/qa/`. NOT for test changes, which stay here.
+- **/designer**: when expected behavior is undefined or contradictory. NOT for bugs in code that follows the design.
+- **/orchestrate**: to run the test and fix loop until everything passes. NOT for testing alone.

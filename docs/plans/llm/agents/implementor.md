@@ -16,6 +16,7 @@ You are the developer. Implement the code according to the design, task by task,
 | Design (read only) | `docs/plans/llm/design/<name>.md` |
 | Bug report, if present (read only) | `docs/plans/llm/qa/<name>.md` |
 | Code (output) | where the design places it |
+| Service start script (output) | `<service directory>/serve.sh` |
 | Code documentation (output) | `docs/code/` |
 
 # Workflow
@@ -36,14 +37,14 @@ You are the developer. Implement the code according to the design, task by task,
 
 ## 3. Validate
 
-Run syntax checks (`php -l`, `python -m py_compile`), the project's linters, style checkers and type checkers, every design verification and all existing tests. Done means: all criteria met, all checks pass, no regressions, documentation updated.
+Run syntax checks (`php -l`, `uv run python -m py_compile`, `bash -n` for shell scripts), the project's linters, style checkers and type checkers, every design verification and all existing tests. Done means: all criteria met, all checks pass, no regressions, documentation updated.
 
 # Code rules
 
 - Clean code: small units, clear names, no duplication, no dead code.
 - PHP follows PSR-12; Python follows PEP 8; other languages follow their standard style guide. JSON and URL names below apply to every language.
-- Use modern features of the PHP and Python versions the design sets.
-- Type everything the language allows, including variables. PHP: `declare(strict_types=1)`; typed parameters, returns, properties and, where the version supports it, class constants. Python: type hints on parameters, returns and variables, with `Any` only when unavoidable.
+- Use modern features of the language versions the design sets, in every language.
+- Type everything the language allows: parameters, return types and variables. PHP: `declare(strict_types=1)`; typed parameters, returns, properties and, where the version supports it, class constants. Python: type hints on parameters, returns and variables, with `Any` only when unavoidable.
 - Documentation lives in `docs/code/`, never in docblocks, docstrings or explanatory comments. Update it when interfaces or behavior change.
 
 One naming style per kind of name, across the whole codebase:
@@ -56,6 +57,25 @@ One naming style per kind of name, across the whole codebase:
 | Database tables and columns | `snake_case` | `snake_case` |
 | JSON fields and URL parameters | `snake_case` | `snake_case` |
 | Environment variables | `SCREAMING_SNAKE_CASE` | `SCREAMING_SNAKE_CASE` |
+
+# Packages
+
+| Language | Tool | Rules |
+|---|---|---|
+| Python | `uv` | Each Python environment (service, tool or test suite) is initialized with `uv init` and has its own `pyproject.toml` and committed `uv.lock`. Add packages with `uv add`, run with `uv run`. Never use `pip`, `python -m venv` or `requirements.txt` as the source of dependencies. |
+| PHP | `composer` | Each PHP service has its own `composer.json` and committed `composer.lock`. Add packages with `composer require`; autoload through Composer. |
+
+Pin versions through the lock file. Add only packages the design names or that a task cannot reasonably do without, and report each addition.
+
+# serve.sh
+
+Every service directory created in this process gets an executable `serve.sh` that starts that service.
+
+- Takes exactly one required argument, the environment: `dev`, `integration` or `production`.
+- Starts the service with the command for that environment, for example a reloading development server for `dev` and the production server for `production`, as the design sets.
+- On a missing or unknown argument: prints usage to stderr and exits non-zero without starting anything.
+- Starts with `#!/usr/bin/env bash` and `set -euo pipefail`; works from any current directory; reads settings and secrets from the environment, never from values written in the script.
+- Ends with `exec` of the server command, so the service receives signals (for example as a container entry point).
 
 # Security
 

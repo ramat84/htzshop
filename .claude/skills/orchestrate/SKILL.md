@@ -31,3 +31,8 @@ Read `docs/plans/llm/agents/orchestrator.md` in full and follow it in this sessi
 - The resolved file is its input.
 - The rest of the request is part of the user's request, so a mode stated there needs no question.
 - Running this skill is the user's request to start the subagents the pipeline names.
+
+## Related skills
+
+- **/planner**, **/designer**, **/implementor**, **/test-writer**: to run or redo a single step and review its output before continuing. NOT for an end-to-end run.
+- **/regenerate_agents**: after editing a definition in `docs/plans/user/agents/`. NOT to build a feature.

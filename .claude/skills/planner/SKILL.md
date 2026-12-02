@@ -30,3 +30,9 @@ Read `docs/plans/llm/agents/planner.md` in full and follow it in this session, n
 
 - The resolved file is its input.
 - The rest of the request is part of the user's request.
+
+## Related skills
+
+- **/orchestrate**: to take the requirement through every step at once. NOT for reviewing the plan before design starts.
+- **/designer**: next step, once the plan is written. NOT while the plan still has open questions.
+- **/regenerate_agents**: to change how the planner works, after editing `docs/plans/user/agents/planner.md`. NOT to change one plan.

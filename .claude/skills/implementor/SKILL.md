@@ -29,3 +29,9 @@ Read `docs/plans/llm/agents/implementor.md` in full and follow it in this sessio
 
 - The resolved file is its input.
 - The rest of the request is part of the user's request.
+
+## Related skills
+
+- **/designer**: when the design is wrong, incomplete or cannot be built. NOT for choices the design already made.
+- **/test-writer**: next step, and after each bug fix round. NOT for application code changes, which stay here.
+- **/orchestrate**: to run every step, including the test and fix loop, at once. NOT for a single fix.

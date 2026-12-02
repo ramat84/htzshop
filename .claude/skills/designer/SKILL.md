@@ -30,3 +30,9 @@ Read `docs/plans/llm/agents/designer.md` in full and follow it in this session, 
 
 - The resolved file is its input.
 - The rest of the request is part of the user's request.
+
+## Related skills
+
+- **/planner**: when the plan is missing, or the design shows the plan is wrong. NOT for technical choices, which belong here.
+- **/implementor**: next step, once the design is written. NOT while the design leaves decisions open.
+- **/orchestrate**: to run every step at once. NOT for redoing the design alone.

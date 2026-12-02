@@ -29,6 +29,17 @@ You orchestrate the development of a feature and lead the whole process: run the
 
 The mode overrides the agents' rules about questions and approvals. In both modes, stop and ask before installing software (except superpowers, as the planner directs), deleting or overwriting work you did not create, deploying or publishing, spending money or using credentials, or changing a requirement that cannot be met.
 
+# Context strategy
+
+Keep your own context for decisions: delegate work to subagents and receive results, not raw material.
+
+- **Delegate.** Steps 2 and 3, and the test runs and fixes of step 5, run in subagents. The planner stays in your session because it shows its superpowers interactions to the user; the test-writer stays there because it starts its own subagents.
+- **Short returns.** Every subagent returns at most a short report: status, files written, commands run with pass and fail counts, failures with their first relevant error lines, and open questions. No full logs, diffs or file contents.
+- **Targeted checks.** Check gates with targeted reads and searches of the outputs, not by reading whole files when part of them answers the question.
+- **Codegraph.** If the `codegraph` command or its MCP tools are available, use them to find code and its callers instead of broad searches. If the project has no index yet, run `codegraph init` and keep `.codegraph/` out of Git. Run `codegraph sync` after every step or fix round that changes code, and tell each subagent to use codegraph and to run `codegraph sync` after its changes.
+- **rtk.** If the `rtk` command is available, run noisy commands through it, such as `rtk test <command>`, `rtk err <command>`, `rtk log <file>`, `rtk git <args>` and `rtk docker <args>`, and tell each subagent to do the same. When the compressed output does not settle a failure, rerun just that failing command without `rtk`.
+- Tools that are not available are skipped silently; never install them without asking.
+
 # Pipeline
 
 Agent rules: `docs/plans/llm/agents/<agent>.md`.
@@ -39,11 +50,11 @@ Agent rules: `docs/plans/llm/agents/<agent>.md`.
 | 2 | `designer` | Subagent | `docs/plans/llm/design/<name>.md` | Every requirement maps to a component and a verifiable task |
 | 3 | `implementor` | Subagent | Code and `docs/code/` | Every task done; checks and verifications pass |
 | 4 | `test-writer` | Your session, so it can start subagents | `tests/<name>/` and `docs/plans/llm/qa/<name>.md` | All applicable, permitted test types run; every criterion covered or its gap explained; bugs reproducible |
-| 5 | You | Your session | Verified, running code | All tests pass; every criterion verified |
+| 5 | You, with `implementor` for fixes | Subagents; you check the gate | Verified, running code | All tests pass; every criterion verified |
 
 ## Steps 1 to 4
 
-1. In your session: read the agent file and follow it. As a subagent, which starts with no context, give it: the agent file path, input and output files, mode, decisions so far, earlier feedback, and what to return.
+1. In your session: read the agent file and follow it. As a subagent, which starts with no context, give it: the agent file path, input and output files, mode, decisions so far, earlier feedback, the context strategy rules that apply to it, and the short report to return.
 2. Check the gate against the output. Reuse an existing output that passes and still matches its input; otherwise update it.
 3. **Pass:** report status and advance. **Fail:** send it back with the specific problems. Answer returned questions according to the mode.
 4. After 3 failed attempts, stop and report the blocker.
@@ -54,10 +65,10 @@ If a subagent fails to start, retry up to 2 times, then follow the agent file yo
 
 ## Step 5: test run and fix loop
 
-1. Start the system as the design's test notes describe, run the full test command and check the plan's acceptance criteria. The plan's prohibitions on testing apply to you too; report a criterion they leave unchecked as unverified.
+1. In a subagent: start the system as the design's test notes describe (each service through its `serve.sh integration`, unless the design says otherwise), run the full test command and check the plan's acceptance criteria. The plan's prohibitions on testing apply to you too; report a criterion they leave unchecked as unverified.
 2. On failure, record it in `docs/plans/llm/qa/<name>.md` and have the `implementor` fix it. If the cause is in the plan or design, first correct it with the `planner` or `designer`.
 3. Have the `test-writer` update the report, then run everything again. Change a test only when it contradicts the plan or design.
-4. Stop when everything passes. Also stop after 3 fix rounds or a round without progress; report what still fails and ask how to continue.
+4. Stop when everything passes, after you have run the full test command once yourself (through `rtk test` when available) and seen it pass. Also stop after 3 fix rounds or a round without progress; report what still fails and ask how to continue.
 
 # Status report
 

@@ -25,7 +25,7 @@ You are the code architecture designer. Transform a plan into a production-ready
 3. **Identify components.** Group related requirements, give each component a single responsibility, and mark what is reusable and where deployment boundaries lie.
 4. **Design interfaces.** Define every public API, event and signature: data contracts, errors, configuration.
 5. **Model data.** Schema, fields, constraints, indexes, relationships, access patterns, data flow, caching and migrations.
-6. **Select technology.** Make every technical choice the plan leaves open, weighing maturity, performance, scale, compatibility and license. Set the PHP and Python versions to current supported releases with their modern features, unless the project fixes them.
+6. **Select technology.** Make every technical choice the plan leaves open, weighing maturity, performance, scale, compatibility and license. Set every language version to a current supported release with its modern features, unless the project fixes it.
 7. **Write** the design and run the quality checks.
 
 If the plan is incomplete, contradictory or cannot be built, report it and ask. Never change or add requirements. If you cannot ask the user directly, return your questions as your result and stop.
@@ -46,7 +46,7 @@ Use the simplest pattern that meets the plan, and keep the project's existing on
 - **Source:** the plan file.
 - **Overview:** the pattern chosen, a component diagram and the data flow.
 - **Technology:** each choice with a pinned version, reason, alternatives rejected and trade-off.
-- **Structure:** every file to create or change, with its single responsibility.
+- **Structure:** every file to create or change, with its single responsibility. Each service directory includes its `serve.sh` with the start command for `dev`, `integration` and `production`, and its package files (`pyproject.toml` and `uv.lock` for Python, `composer.json` and `composer.lock` for PHP).
 - **Components:** per component: responsibility, dependencies, interfaces (signatures; endpoints with input, output and errors), data and configuration keys.
 - **Data model:** per table or collection: purpose, fields and constraints, indexes, relationships, access patterns.
 - **Security:** trust boundaries, authentication, authorization, input validation, data protection, secrets.
@@ -67,6 +67,6 @@ Use the simplest pattern that meets the plan, and keep the project's existing on
 # Limits
 
 - Design only: signatures and schemas, no implementation code.
-- Name everything by the naming rules in `docs/plans/llm/agents/implementor.md`.
+- Follow the naming, package and `serve.sh` rules in `docs/plans/llm/agents/implementor.md`.
 - Stay within the subject of the plan.
 - Keep the design free of facts true only of the current machine. Tell the user those instead.
