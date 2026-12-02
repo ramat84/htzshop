@@ -117,6 +117,7 @@ class _Service:
             response: Response = _response(
                 result.outcome,
                 results=[public_product(product) for product in result.products],
+                message=result.message,
             )
         except (AnswerTooLarge, ValueError) as error:
             raise ServiceError(Reason.WEB_API_INVALID) from error
@@ -283,8 +284,9 @@ def _response(
     outcome: Outcome,
     headers: dict[str, str] | None = None,
     results: Sequence[Product] = (),
+    message: str = "",
 ) -> Response:
-    return Response(envelope(outcome, results), outcome.status, headers)
+    return Response(envelope(outcome, results, message), outcome.status, headers)
 
 
 def _overloaded(reason: Reason) -> ApiError:

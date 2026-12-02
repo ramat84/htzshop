@@ -12,6 +12,9 @@ const PRODUCT_NAMES = Array.from({ length: 24 }, (_, index) => (
     index === 0 ? FIRST_NAME : `Coffee אביזר ${String(index).padStart(2, '0')}`
 ));
 
+const FOUND_MESSAGE = 'לא מצאתי מכונת אספרסו, אבל הנה מכונת קפה שאולי תתאים לך.';
+const EMPTY_MESSAGE = 'לא נמצאו תוצאות לחיפוש. אולי כדאי לחפש: קפה, Coffee.';
+
 async function withShop(browser, callback, { base = '', broken = false } = {}) {
     const imageRequests = new Set();
     const imageServer = createServer((request, response) => {
@@ -43,6 +46,12 @@ async function withShop(browser, callback, { base = '', broken = false } = {}) {
             if (unavailable) return { status: 503, products: [] };
             if (query === 'Coffee' || query === 'קפה' || query === 'קפה Coffee') {
                 return { status: 200, products };
+            }
+            if (query === 'אספרסו') {
+                return { status: 200, products: products.slice(0, 1), message: FOUND_MESSAGE };
+            }
+            if (query === 'תה') {
+                return { status: 404, products: [], message: EMPTY_MESSAGE };
             }
             return { status: 404, products: [] };
         };
@@ -249,6 +258,21 @@ for (const [engine, launch] of engines) {
             await results(page, url, query);
             assert.match(await page.$eval('main', (main) => main.textContent), /לא נמצאו מוצרים עבור "חדש <XL> \/ 42"/);
             assert.deepEqual(await articleNames(page), []);
+        });
+
+        await scenario('the agent message explains results and replaces the generic no-results hint', async (page, url) => {
+            await results(page, url, 'אספרסו');
+            await page.waitForSelector('article');
+            assert.equal(await page.$eval('[data-testid=search-message]', (element) => element.textContent), FOUND_MESSAGE);
+            assert.deepEqual(await articleNames(page), [FIRST_NAME]);
+
+            await results(page, url, 'תה');
+            assert.equal(await page.$eval('[data-testid=search-message]', (element) => element.textContent), EMPTY_MESSAGE);
+            assert.doesNotMatch(await page.$eval('main', (main) => main.textContent), /נסו לחפש מילות מפתח אחרות/);
+
+            await results(page, url, 'xyz');
+            assert.equal(await page.$('[data-testid=search-message]'), null);
+            assert.match(await page.$eval('main', (main) => main.textContent), /נסו לחפש מילות מפתח אחרות/);
         });
 
         await scenario('retry shows progress and reloads a 503 search after the agent becomes available', async (page, url, _, { recover }) => {

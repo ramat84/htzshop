@@ -178,12 +178,25 @@ export default function App({ initialData }: AppProps) {
                                 >
                                     לא נמצאו מוצרים עבור &quot;{initialData.query}&quot;
                                 </p>
-                                <p className="mt-2 text-sm text-neutral-500">
-                                    נסו לחפש מילות מפתח אחרות
-                                </p>
+                                {initialData.message ? (
+                                    <p
+                                        data-testid="search-message"
+                                        className="mt-2 text-base text-neutral-600"
+                                    >
+                                        {initialData.message}
+                                    </p>
+                                ) : (
+                                    <p className="mt-2 text-sm text-neutral-500">
+                                        נסו לחפש מילות מפתח אחרות
+                                    </p>
+                                )}
                             </div>
                         ) : initialData.page === 'search' && initialData.products.length > 0 ? (
-                            <ResultsGrid products={initialData.products} basePath={initialData.base_path} />
+                            <ResultsGrid
+                                products={initialData.products}
+                                basePath={initialData.base_path}
+                                message={initialData.message}
+                            />
                         ) : null}
                     </>
                 ) : (

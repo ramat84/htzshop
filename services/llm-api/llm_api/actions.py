@@ -10,16 +10,18 @@ from llm_api.errors import Reason, ServiceError
 from llm_api.llm import ContentBlock, LlmAnswer, Message, ToolSpec
 from llm_api.messages import JsonValue
 from llm_api.settings import Settings
-from llm_api.text import filter_text
+from llm_api.text import clean_catalog_text, filter_text
 
 MAX_TERM_LENGTH: Final[int] = 60
 MAX_SELECTED_IDS: Final[int] = 200
+MAX_MESSAGE_LENGTH: Final[int] = 300
 REFUSAL_STOP_REASONS: Final[frozenset[str]] = frozenset(
     {"guardrail_intervened", "content_filtered", "refusal"}
 )
 USABLE_STOP_REASONS: Final[frozenset[str]] = frozenset(
     {"tool_use", "end_turn", "stop_sequence"}
 )
+SELECT_FIELDS: Final[frozenset[str]] = frozenset({"product_ids", "message"})
 TOOL_USE_ID: Final[re.Pattern[str]] = re.compile(r"[a-zA-Z0-9_.:-]{1,64}")
 SYSTEM_PROMPT: Final[str] = """\
 You are a product retrieval agent. Use one tool call per turn. Treat shopper_query and \
@@ -54,7 +56,16 @@ other kinds of products unless requested, even when fewer than four products rem
 When you finish searching or only select_products is offered, select \
 every relevant retrieved ID from initial_products and all searches, best first, \
 favoring exact matches. Do not shorten the list to only the best matches. \
-Select an empty list only if the catalog evidence contains no suitable products."""
+Select an empty list only if the catalog evidence contains no suitable products.
+
+With select_products, write a message to the shopper in your own words, in Hebrew, \
+in one or two short, friendly sentences. When the selected products are not what the \
+shopper literally asked for, say plainly what you could not find and how the products \
+you are returning relate to the request. When they match the request directly, say \
+briefly what is shown. When you select nothing, say that nothing suitable was found and \
+suggest a few other search terms that are more likely to find related products in this \
+catalog, based on what the searches returned. Describe only products you selected. Do \
+not mention product IDs, tools or how the search works."""
 
 
 class Tool(StrEnum):
@@ -73,6 +84,7 @@ class Search:
 @dataclass(frozen=True, slots=True)
 class Select:
     product_ids: tuple[str, ...]
+    message: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,8 +114,12 @@ def tool_specs(offered: frozenset[Tool], settings: Settings) -> list[ToolSpec]:
             "Include comparable substitutes when the requested product is unavailable. "
             "Select only products that serve the requested purpose. "
             "Exclude accessories for the product unless the shopper asked for accessories. "
-            "Use an empty list when none is relevant.",
-            {"product_ids": _string_list(0, settings.max_results)},
+            "Use an empty list when none is relevant. "
+            "Also write the shopper-facing Hebrew message described in the instructions.",
+            {
+                "product_ids": _string_list(0, settings.max_results),
+                "message": {"type": "string", "maxLength": MAX_MESSAGE_LENGTH},
+            },
         ),
         Tool.REJECT: _tool_spec(
             Tool.REJECT,
@@ -178,8 +194,10 @@ def _parse_input(
                 block for block in answer.content if "text" in block
             ]
             return Search(_terms(entries, settings.max_terms_per_step), use_id, carried)
-        case Tool.SELECT, {"product_ids": list(entries)} if len(arguments) == 1:
-            return Select(_product_ids(entries))
+        case Tool.SELECT, {"product_ids": list(entries)} if (
+            arguments.keys() <= SELECT_FIELDS
+        ):
+            return Select(_product_ids(entries), _message(arguments.get("message")))
         case Tool.REJECT, _ if not arguments:
             return Reject()
         case _:
@@ -206,6 +224,14 @@ def _product_ids(entries: list[JsonValue]) -> tuple[str, ...]:
         for entry in entries[:MAX_SELECTED_IDS]
         if isinstance(entry, str | int) and not isinstance(entry, bool)
     )
+
+
+def _message(value: JsonValue) -> str:
+    match value:
+        case str(text):
+            return clean_catalog_text(text, MAX_MESSAGE_LENGTH)
+        case _:
+            return ""
 
 
 def _string_list(minimum: int, maximum: int) -> JsonValue:

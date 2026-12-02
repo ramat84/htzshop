@@ -36,6 +36,7 @@ RETRY_PROMPT: Final[str] = (
 class AgentResult:
     outcome: Outcome
     products: list[Product]
+    message: str = ""
 
 
 class SearchAgent:
@@ -99,8 +100,8 @@ class _Run:
             match await self._next_action():
                 case Reject():
                     return AgentResult(Outcome.IRRELEVANT, [])
-                case Select(product_ids):
-                    return self._selection(product_ids)
+                case Select(product_ids, message):
+                    return self._selection(product_ids, message)
                 case Search() as action:
                     if self._has_searched and self._search_window_ended():
                         continue
@@ -147,12 +148,14 @@ class _Run:
             self._retry_left = False
         return may_retry
 
-    def _selection(self, product_ids: tuple[str, ...]) -> AgentResult:
+    def _selection(self, product_ids: tuple[str, ...], message: str) -> AgentResult:
         products: list[Product] = self._candidates.choose(
             product_ids, self._settings.max_results
         )
         outcome: Outcome = Outcome.FOUND if products else Outcome.NO_RESULTS
-        return AgentResult(outcome, products)
+        if bool(product_ids) != bool(products):
+            message = ""
+        return AgentResult(outcome, products, message)
 
     async def _search(self, action: Search) -> None:
         self._has_searched = True

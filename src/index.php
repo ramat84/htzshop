@@ -261,11 +261,12 @@ function htzshopHandleRequest(): void
 
         try {
             $catalogSource = new HttpCatalogSource($llmApiBaseUrl);
-            $products = $catalogSource->search($normalizedQuery);
+            $result = $catalogSource->search($normalizedQuery);
             htzshopRenderHtml(200, [
                 'page' => 'search',
                 'query' => $normalizedQuery,
-                'products' => $products,
+                'products' => $result['products'],
+                'message' => $result['message'],
                 'error' => null,
                 'base_path' => $basePath,
             ], $method);

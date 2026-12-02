@@ -48,6 +48,9 @@ class Outcome(Enum):
         self.text: str = text
 
 
+MESSAGE_OUTCOMES: Final[frozenset[Outcome]] = frozenset({Outcome.FOUND, Outcome.NO_RESULTS})
+
+
 class AnswerTooLarge(Exception):
     pass
 
@@ -69,8 +72,17 @@ EMPTY_ENVELOPES: Final[dict[Outcome, bytes]] = {
 }
 
 
-def envelope(outcome: Outcome, results: Sequence[Product] = ()) -> bytes:
+def envelope(
+    outcome: Outcome, results: Sequence[Product] = (), message: str = ""
+) -> bytes:
     empty: bytes = EMPTY_ENVELOPES[outcome]
+    if message and outcome in MESSAGE_OUTCOMES:
+        empty = _encode({
+            "status_code": outcome.status,
+            "status_text": outcome.text,
+            "message": message,
+            "results": [],
+        })
     if outcome is not Outcome.FOUND or not results:
         return empty
     products: bytes = _fitting_products(results, MAX_ENVELOPE_BYTES - len(empty))

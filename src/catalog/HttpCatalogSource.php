@@ -10,6 +10,7 @@ final class HttpCatalogSource implements CatalogSource
     private const int TIMEOUT_SECONDS = 125;
     private const int MAX_BODY_BYTES = 262144;
     private const int MAX_RESULTS = 50;
+    private const int MAX_MESSAGE_LENGTH = 300;
     private const string IRRELEVANT_STATUS_PREFIX = 'החיפוש לא מתאים:';
     private const string NO_RESULTS_STATUS_PREFIX = 'לא נמצאו תוצאות:';
     private const string ERROR_MESSAGE = 'LLM API catalog search failed.';
@@ -91,9 +92,10 @@ final class HttpCatalogSource implements CatalogSource
     private static function decodeAnswer(string $body, int $status): array
     {
         $answer = json_decode($body, false, 32);
+        $message = self::decodeMessage($answer, $status);
         if (
             !$answer instanceof \stdClass
-            || count(get_object_vars($answer)) !== 3
+            || count(get_object_vars($answer)) !== ($message === null ? 3 : 4)
             || ($answer->status_code ?? null) !== $status
             || !is_string($answer->status_text ?? null)
             || trim($answer->status_text) === ''
@@ -108,14 +110,33 @@ final class HttpCatalogSource implements CatalogSource
             if ($answer->results !== [] || !str_starts_with($answer->status_text, $prefix)) {
                 throw new CatalogReadException(self::ERROR_MESSAGE);
             }
-            return [];
+            return ['products' => [], 'message' => $message];
         }
 
         if ($answer->results === []) {
             throw new CatalogReadException(self::ERROR_MESSAGE);
         }
 
-        return array_map(self::projectProduct(...), $answer->results);
+        return ['products' => array_map(self::projectProduct(...), $answer->results), 'message' => $message];
+    }
+
+    private static function decodeMessage(mixed $answer, int $status): ?string
+    {
+        if (!$answer instanceof \stdClass || !property_exists($answer, 'message')) {
+            return null;
+        }
+
+        $message = $answer->message;
+        if (
+            $status === 400
+            || !is_string($message)
+            || preg_match('/^\p{White_Space}*$/uD', $message)
+            || mb_strlen($message, 'UTF-8') > self::MAX_MESSAGE_LENGTH
+        ) {
+            throw new CatalogReadException(self::ERROR_MESSAGE);
+        }
+
+        return $message;
     }
 
     private static function projectProduct(mixed $product): array

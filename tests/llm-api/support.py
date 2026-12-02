@@ -91,11 +91,16 @@ def llm_answer(content: Sequence[Json], stop_reason: str) -> Answer:
     )
 
 
-def search_then_select(terms: Sequence[str], ids: Sequence[str]) -> Callable[[Json], Answer]:
+def search_then_select(
+    terms: Sequence[str], ids: Sequence[str], message: Json = None
+) -> Callable[[Json], Answer]:
     def answer(request: Json) -> Answer:
         if len(request["messages"]) == 1:
             return tool_answer("search_products", {"terms": list(terms)})
-        return tool_answer("select_products", {"product_ids": list(ids)})
+        selection: dict[str, Json] = {"product_ids": list(ids)}
+        if message is not None:
+            selection["message"] = message
+        return tool_answer("select_products", selection)
 
     return answer
 

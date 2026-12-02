@@ -41,6 +41,27 @@ class AgentCatalogTests(unittest.TestCase):
                 status, page = self.search(agent_reply([], code))
                 self.assertEqual((status, page["page"], page["products"], page["error"]), (200, "search", [], None))
 
+    def test_passes_agent_message_to_found_and_empty_pages(self) -> None:
+        found = "לא מצאתי את הדגם המבוקש, אבל הנה מוצרים דומים."
+        status, page = self.search(agent_reply([PRODUCT], message=found))
+        self.assertEqual((status, page["message"], len(page["products"])), (200, found, 1))
+        suggestion = "לא נמצאו תוצאות. אולי כדאי לחפש: מטגן, סיר."
+        status, page = self.search(agent_reply([], 404, message=suggestion))
+        self.assertEqual((status, page["message"], page["products"]), (200, suggestion, []))
+        status, page = self.search(agent_reply([PRODUCT]))
+        self.assertEqual((status, page["message"]), (200, None))
+
+    def test_invalid_agent_message_returns_generic_503(self) -> None:
+        for reply in (
+            agent_reply([PRODUCT], message=""),
+            agent_reply([PRODUCT], message="  "),
+            agent_reply([PRODUCT], message=7),
+            agent_reply([PRODUCT], message="א" * 301),
+            agent_reply([], 400, message="שלום"),
+        ):
+            with self.subTest(body=reply.body):
+                self.assert_error(reply)
+
     def test_invalid_status_or_upstream_error_returns_generic_503(self) -> None:
         for reply in (
             agent_reply([], 404, text="לא נמצא: הכתובת המבוקשת אינה קיימת."),

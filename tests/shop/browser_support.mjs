@@ -129,14 +129,19 @@ export async function withAgentServer(reply, callback) {
             const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
             assert.deepEqual(Object.keys(body), ['q']);
             assert.equal(typeof body.q, 'string');
-            const { status, products } = await reply(body.q);
+            const { status, products, message } = await reply(body.q);
             const statusText = {
                 200: 'נמצאו תוצאות',
                 404: 'לא נמצאו תוצאות: אין מוצרים שמתאימים לחיפוש.',
                 503: 'השירות עמוס',
             };
             response.writeHead(status, { 'Content-Type': 'application/json' }).end(
-                JSON.stringify({ status_code: status, status_text: statusText[status], results: products }),
+                JSON.stringify({
+                    status_code: status,
+                    status_text: statusText[status],
+                    ...(message === undefined ? {} : { message }),
+                    results: products,
+                }),
             );
         } catch {
             response.writeHead(500).end();

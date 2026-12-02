@@ -53,7 +53,12 @@ class ApiCase(unittest.TestCase):
 
     def check(self, reply: Reply, status: int) -> None:
         self.assertEqual(reply.status, status, reply.body)
-        self.assertEqual(set(reply.json), {"status_code", "status_text", "results"})
+        fields: set[str] = {"status_code", "status_text", "results"}
+        if status in (200, 404) and "message" in reply.json:
+            fields.add("message")
+            self.assertIsInstance(reply.json["message"], str)
+            self.assertNotEqual(reply.json["message"], "")
+        self.assertEqual(set(reply.json), fields)
         self.assertEqual(reply.json["status_code"], status)
         self.assertIsInstance(reply.json["status_text"], str)
         if status != 200:
@@ -101,6 +106,47 @@ class SearchTests(ApiCase):
 
     def test_no_match_is_404(self) -> None:
         self.check(self.start(search_then_select(["one"], []), web_api()).search("kettle"), 404)
+
+    def test_agent_message_explains_found_products(self) -> None:
+        message = "לא מצאתי את הדגם שביקשת, אבל הנה מוצרים דומים שאולי יתאימו לך."
+        reply = self.start(search_then_select(["one"], ["P2"], message)).search("kettle")
+        self.check(reply, 200)
+        self.assertEqual(list(reply.json), ["status_code", "status_text", "message", "results"])
+        self.assertEqual((reply.json["message"], reply.json["results"]), (message, [P2]))
+
+    def test_agent_message_suggests_terms_when_nothing_is_found(self) -> None:
+        message = "לא נמצאו תוצאות לחיפוש. אולי כדאי לחפש: קומקום, מיחם."
+        reply = self.start(search_then_select(["one"], [], message), web_api()).search("kettle")
+        self.check(reply, 404)
+        self.assertEqual((reply.json["message"], reply.json["results"]), (message, []))
+        self.assertTrue(reply.json["status_text"].startswith("לא נמצאו תוצאות:"))
+
+    def test_agent_message_is_cleaned_and_capped(self) -> None:
+        reply = self.start(search_then_select(["one"], ["P1"], "א\u0000\u202e  ב\n" + "ג" * 400)).search("kettle")
+        self.check(reply, 200)
+        self.assertEqual(reply.json["message"], "א ב " + "ג" * 296)
+
+    def test_missing_blank_or_contradicted_message_is_omitted(self) -> None:
+        cases = [
+            (search_then_select(["one"], ["P1"]), "kettle", 200),
+            (search_then_select(["one"], ["P1"], "  \n "), "kettle", 200),
+            (search_then_select(["one"], ["P1"], 7), "kettle", 200),
+            (search_then_select(["one"], [], "nothing found"), "one", 200),
+            (search_then_select(["one"], ["nope"], "here are kettles"), "kettle", 404),
+        ]
+        for llm, query, status in cases:
+            with self.subTest(query=query, status=status):
+                reply = self.start(llm).search(query)
+                self.check(reply, status)
+                self.assertNotIn("message", reply.json)
+
+    def test_select_tool_asks_for_a_message(self) -> None:
+        service = self.start()
+        service.search("kettle")
+        tools = {tool["name"]: tool for tool in self.llm.requests[-1]["tools"]}
+        schema = tools["select_products"]["input_schema"]
+        self.assertEqual(schema["required"], ["product_ids", "message"])
+        self.assertEqual(schema["properties"]["message"]["type"], "string")
 
     def test_empty_search_retry_can_finish_after_original_request_deadline(self) -> None:
         first_attempt = search_then_select(["one"], [])

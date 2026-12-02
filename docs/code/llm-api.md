@@ -69,7 +69,7 @@ Send an uncompressed UTF-8 JSON object with exactly one field, `q`, a string of 
 {"status_code":200,"status_text":"נמצאו תוצאות: אלה המוצרים שמתאימים לחיפוש.","results":[{"id":1,"name":"Kettle","price":19,"image_url":"https://example.test/kettle.png"}]}
 ```
 
-The response status matches `status_code`. Errors return empty results and generic Hebrew status text. Responses carry `Cache-Control: no-store` and security headers. The search response is limited to 262144 bytes and only includes complete products.
+The response status matches `status_code`. Errors return empty results and generic Hebrew status text. When the agent selects products, or finds none, the model also writes a short Hebrew `message` for the shopper in its own words. It says how the returned products relate to the query, or suggests other search terms when nothing was found. The field sits before `results`, holds up to 300 characters with control characters removed, and is left out when the model gave none or when the returned products contradict it. Direct catalog answers, keyword mode and other statuses carry no message. Responses carry `Cache-Control: no-store` and security headers. The search response is limited to 262144 bytes and only includes complete products.
 
 | Status | Meaning |
 | --- | --- |

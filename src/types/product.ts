@@ -11,6 +11,7 @@ export interface InitialPageData {
     page: PageKind;
     query: string;
     products: Product[];
+    message?: string | null;
     error: string | null;
     base_path: string;
 }

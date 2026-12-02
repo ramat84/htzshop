@@ -172,18 +172,25 @@ class AgentReply:
 
 
 def agent_reply(
-    products: list[dict[str, Any]], status: int = 200, *, text: str | None = None
+    products: list[dict[str, Any]],
+    status: int = 200,
+    *,
+    text: str | None = None,
+    message: Any = None,
 ) -> AgentReply:
     status_text = {
         200: "נמצאו תוצאות",
         400: "החיפוש לא מתאים: כאן אפשר לחפש מוצרים בלבד.",
         404: "לא נמצאו תוצאות: אין מוצרים שמתאימים לחיפוש.",
     }
-    body = json.dumps({
+    envelope: dict[str, Any] = {
         "status_code": status,
         "status_text": text if text is not None else status_text.get(status, "fixture failure"),
-        "results": products,
-    }, ensure_ascii=False).encode()
+    }
+    if message is not None:
+        envelope["message"] = message
+    envelope["results"] = products
+    body = json.dumps(envelope, ensure_ascii=False).encode()
     return AgentReply(status, body)
 
 
