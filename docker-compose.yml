@@ -20,6 +20,7 @@ x-isolated: &isolated
 services:
   db:
     <<: *sandboxed
+    # The db target in Dockerfile pins the Ubuntu 26.04 LTS MariaDB base.
     build: {context: ., target: db}
     image: htzshop/db:local
     cap_add: [DAC_OVERRIDE, CHOWN, SETGID, SETUID]

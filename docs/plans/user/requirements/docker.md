@@ -24,6 +24,7 @@ Set docker images and configuration
 - Secure the local containers, Use one file - docke-compose.yml
     - If gvisor is available, use it, otherwise - use docker sandboxes
 - In Production, set its own microvm
+- Use latest LTS version of Ubuntu
 
 ### Container Limitations
 - DB: should only expose the mariadb port to other containers, not to the host machine

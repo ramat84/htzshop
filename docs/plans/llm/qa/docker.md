@@ -1,5 +1,11 @@
 # Test and bug report: Docker infrastructure
 
+## Ubuntu 26.04 LTS verification (2026-12-02)
+
+- `docker compose config --quiet` passed. The Docker syntax suite ran 38 tests and all passed.
+- AC19 passed. The `linux/amd64` DB target built successfully. Inspection of `/etc/os-release` reported `ID=ubuntu` and `VERSION_ID="26.04"` (Ubuntu 26.04.1 LTS). The MariaDB binary reported 13.1.2, accepted the configured AIO option in help mode, and the image retained the expected MySQL UID/GID of `999:999`.
+- Full stack startup, the runtime sanity suite and upgrades of existing DB volumes were outside this verification. The image inspection ran with networking disabled and bypassed the service entrypoint.
+
 ## Run
 
 ```bash

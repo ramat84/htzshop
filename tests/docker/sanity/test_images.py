@@ -57,7 +57,7 @@ class RuntimeImagesTests(unittest.TestCase):
             "web": (("php", "-v"), "PHP 8.5.13"),
             "website-api": (("python", "--version"), "Python 3.14.10"),
             "llm-api": (("python", "--version"), "Python 3.14.10"),
-            "db": (("mariadbd", "--version"), "12.3.4-MariaDB"),
+            "db": (("mariadbd", "--version"), "13.1.2-MariaDB"),
         }
         for service, (command, version) in cases.items():
             with self.subTest(service=service):

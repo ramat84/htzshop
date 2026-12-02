@@ -106,6 +106,7 @@ Non-goals:
 ### AWS fit
 
 - **R23** Images target `linux/amd64` and use bases published for that platform, listen on unprivileged ports, and need no capability or host feature that AWS Fargate does not offer. Documentation maps each container and setting to its AWS equivalent, including microVM isolation and Bedrock access.
+- **R24** The DB image uses Ubuntu 26.04 LTS as its base.
 
 ## Decisions
 
@@ -171,3 +172,4 @@ No criterion may be checked with a request to the API, a database query or a web
 | AC16 | Given an engine without `runsc` and a working Docker Sandboxes, when the documented start runs, then the stack is healthy inside a sandbox with only the WEB port published to host loopback; given neither, then nothing starts and the message names what is missing | R21 |
 | AC17 | Given default settings, when `docker compose up` runs where `runsc` is absent, then it fails instead of starting unsandboxed | R22 |
 | AC18 | Given the documentation, when followed, then both modes, the code locations and the AWS mapping are described and match the files | R7, R23 |
+| AC19 | Given the built DB image, when its OS metadata is inspected, then `ID=ubuntu` and `VERSION_ID="26.04"` | R24 |

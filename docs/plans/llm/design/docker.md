@@ -53,7 +53,7 @@ The pinned image indexes were checked on 2026-11-30 for `linux/amd64` support. T
 | nginx | Alpine 3.24 package `nginx~=1.30` (1.30.8) | Stable branch, same image as PHP-FPM | Exact pin rejected: Alpine removes old patch packages |
 | MySQL-compatible client | Alpine package `mariadb-client~=11.8` (provides `mariadb` and `mysql`) | Maintained client | `mysql` name prints a deprecation notice; client series is older than the server |
 | Process supervision in WEB | Alpine package `bash~=5.3` | `wait -n` ends the container when either server dies | supervisord, s6 rejected: more parts |
-| Database | `mariadb:12.3.4@sha256:7a6c5d2070f93bb2b233ca818e46dc5ae2f25dd655f794e5216e36dba2d114a3` | Current long-term series | A managed service may offer an older series |
+| Database | `mariadb:13.1.2-resolute@sha256:b7738e01f283ab4d79d96777a587bb8dc2ad057554a11231e7c8d363a5892e6d` | Stable official image based on Ubuntu 26.04 LTS | The 12.3 LTS image uses Ubuntu 24.04. The newer base requires a MariaDB series upgrade and verification with existing DB volumes |
 | Python | `python:3.14.10-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604` | Newest release the pinned AWS SDK declares | 3.15 rejected: not declared. Alpine rejected: no benefit |
 | AWS SDK | `boto3==1.44.15` with a hashed, complete requirements file | Standard SDK | None |
 | AWS emulator (dev) | `ministackorg/ministack:1.5.45@sha256:fff1ea43e5cfd65726fc76ddcfa1c0cf8ca05048ee00ef6c91a927e22d882e34` | MIT, no account or key, its source and documentation provide Bedrock Runtime `Converse` and `InvokeModel`, runs hardened | LocalStack rejected: needs an account and auth token. Floci rejected: documented stub backend, larger image. Newer patch releases need the same checks before an upgrade |
@@ -117,7 +117,7 @@ Required file contents:
 
 ## Components
 
-### Dockerfile (R1, R3 to R7, R12, R16, R17, R19, R20, R23)
+### Dockerfile (R1, R3 to R7, R12, R16, R17, R19, R20, R23, R24)
 
 Image references are the digests above, held in `ARG`s before the first `FROM`. No `# syntax=` line. No platform-specific step. No secret as `ARG` or `ENV`. Final stage names equal the service names.
 
@@ -517,7 +517,7 @@ In order. `D` means `--env-file docker/modes/dev.env`. No verification sends an 
 | T9 | `scripts/start.sh` | R15, R21, R22; AC10, AC15, AC16 | `bash -n`; every row of its tables and every exit code, using the `docker` shim in Test notes; the settings cases of Test notes (hostile values, `$` in values, the `SECRETS_DIR` handed to the sandbox script); real `--dev` start on a `runsc` engine |
 | T10 | `scripts/start-sandbox.sh` | R21; AC16 | `bash -n`; with `docker` and `sbx` shims: each missing item gives exit 3 and no `create`; an `sbx` that never returns in step 1 or in the engine wait ends with exit 3 within the bound plus 2 s and leaves no process behind, including a descendant that holds the output pipe of a `$( )` capture, on timeout, on normal exit, on `INT` and `TERM` to the script and when the script is killed; non-ASCII values (`é`, `²`, `５０`, `ß`) exit 2 under `LANG=en_US.UTF-8`, where that locale exists; the recorded `sbx` calls match the steps, the secret appears in no argument, one publish with a loopback spec. Real sandbox run only where already usable; never sign in |
 | T11 | `docs/code/docker-local.md`, `docker-sandbox.md`, `docker-aws.md` | R7, R9, R10, R23; AC18 | Follow the local steps from a clean checkout; each address, setting and container in the files appears with its AWS equivalent; the accepted limit is stated per runtime as in B3 of the QA report |
-| T12 | Static review of repository and images | R2, R4, R5, R19, R20, R23; AC2, AC13, AC14 | One `Dockerfile`, one Compose file; this task adds no `*.php` or `*.py` file, and no image has one in `/srv/app`; no build tool in images; every `FROM` pinned and supporting `linux/amd64`; ports above 1023 |
+| T12 | Static review of repository and images | R2, R4, R5, R19, R20, R23, R24; AC2, AC13, AC14, AC19 | One `Dockerfile`, one Compose file; this task adds no `*.php` or `*.py` file, and no image has one in `/srv/app`; no build tool in images; every `FROM` pinned and supporting `linux/amd64`; ports above 1023; DB image OS metadata reports Ubuntu 26.04 |
 
 ### Traceability
 
@@ -546,10 +546,11 @@ In order. `D` means `--env-file docker/modes/dev.env`. No verification sends an 
 | R21 | `start.sh`, `start-sandbox.sh` | T9, T10 | AC15, AC16 |
 | R22 | Runtime default | T7, T9 | AC17 |
 | R23 | Dockerfile, AWS mapping | T11, T12 | AC14, AC18 |
+| R24 | Dockerfile | T12 | AC19 |
 
-| Acceptance | AC1 | AC2 | AC3 | AC4 | AC5 | AC6 | AC7 | AC8 | AC9 | AC10 | AC11 | AC12 | AC13 | AC14 | AC15 | AC16 | AC17 | AC18 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Tasks | T6, T8 | T3, T12 | T3 to T5 | T8 | T8 | T8 | T8 | T8 | T7 | T7, T9 | T8 | T8 | T8, T12 | T12 | T8, T9 | T9, T10 | T7, T8 | T11 |
+| Acceptance | AC1 | AC2 | AC3 | AC4 | AC5 | AC6 | AC7 | AC8 | AC9 | AC10 | AC11 | AC12 | AC13 | AC14 | AC15 | AC16 | AC17 | AC18 | AC19 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Tasks | T6, T8 | T3, T12 | T3 to T5 | T8 | T8 | T8 | T8 | T8 | T7 | T7, T9 | T8 | T8 | T8, T12 | T12 | T8, T9 | T9, T10 | T7, T8 | T11 | T12 |
 
 ## Test notes
 
@@ -589,6 +590,7 @@ python3 -m unittest discover --start-directory tests/docker --top-level-director
 | AC11 | Inside: `db` and `aws-emulator` `kill -TERM 1`; `web` `kill -KILL "$(cat /tmp/nginx.pid)"`; APIs `kill -KILL "$(cat /tmp/idle.pid)"`. Restart count rises and health returns. `docker kill` does not trigger a restart |
 | AC12 | `docker inspect` runtime, user, read-only, capabilities, security options, limits, privileged, network mode, mounts (no anonymous volume, no socket); `CapEff` zero inside |
 | AC13 | Search Git files, `docker history --no-trunc`, an export of each image, container inspect output and logs for the secret value |
+| AC19 | `docker run --rm --entrypoint cat htzshop/db:local /etc/os-release` reports `ID=ubuntu` and `VERSION_ID="26.04"` after building the DB target |
 | AC14 | `FROM` digests, requirement hashes, tool absence, `docker buildx imagetools inspect` for `linux/amd64` support, port numbers |
 | AC15 | Documented start on a `runsc` engine: every `HostConfig.Runtime` is `runsc`, `uname -r` inside contains `gvisor`; repeat AC4, AC5, AC7 |
 | AC16 | Shims first on `PATH`. A `docker` shim passes everything to the real command except `info` (returns a chosen runtime list) and records `compose up` and `down` instead of running them when testing selection. An `sbx` shim succeeds or fails per command and records arguments. "Neither": exit 3, missing items named, no `create`. Where `/dev/kvm` is not accessible, a `uname` shim reporting another system skips that check in the success cases |
