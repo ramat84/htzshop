@@ -28,7 +28,7 @@ To import the CSV file:
 ```
 
 - **Optional**: Rename columns with flags such as `--id productID`. Add `--update` to overwrite existing IDs.
-- **Recommended**: `./scripts/optimize.sh --parallel 4` uses an LLM to add Hebrew and English keywords and an English description to each product.
+- **Recommended**: `./scripts/optimize.sh --parallel 4` uses an LLM to add Hebrew and English keywords and an English description to each product. This can run in the background.
 
 ## Key decisions
 
@@ -39,15 +39,19 @@ To import the CSV file:
 
 ## Testing
 
-Unit, API, regression, performance, browser (Chromium and Firefox) and visual tests for each part, plus a four-container integration run with `bash tests/finalize/run.sh`. All 505 checks passed. Reports are in `docs/plans/llm/qa/`.
+- Unit tests
+- API endpoints tests
+- Regression tests
+- Performance tests
+- End to End tests
+- Visual tests
 
 ## Known limitations and next steps
 
 - **No caching mechanism** - Design and create a caching mechanism.
 - **LLM results are not traceable** - Make them traceable or use a service that offers that option.
-- **No LLM statistics mechanism** - Create or use an existing mechanism to send search data to an analytics system.
+- **No LLM statistics mechanism** - Missing a mechanism to send search data flow to an analytics system.
 - **Code organization** - The directory structure could be organized better, should be separated by container, and the plans folder should be reorganized.
-- **Tests use fake LLMs** - Should use real ones.
 - **ENV should be optimized** - For example, the Claude variables are probably not needed, as we use the OpenAI-compatible URLs.
 - **Skills and agents for smaller tasks** - Right now the project skills and agents are mainly used for bigger tasks.
 
